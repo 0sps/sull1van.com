@@ -1,37 +1,25 @@
 {
-  "lastGeneratedAt": "2026-11-22T19:25:05.279Z",
-  "name": "Six-Day Bodybuilding (Dumbbell Presses and Supported Legs)",
-  "_READ_THIS_BEFORE_EDITING": "The 'schedule' array below MUST have exactly 7 items that map to [Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday] in that order. Index 0 = Sunday, Index 6 = Saturday. Use 'REST' for rest days.",
+  "lastGeneratedAt": "2026-11-30T19:01:06.692Z",
+  "name": "Push / Pull / Legs / Rest",
+  "_READ_THIS_BEFORE_EDITING": "Set cycleLengthDays to the number of schedule entries, including rest days. The local date of lastGeneratedAt is Day 1. Use 'REST' for rest days.",
+  "cycleLengthDays": 4,
   "schedule": [
-    "PUSH CHEST",
-    "PULL WIDTH",
-    "REST",
-    "LEGS QUADS",
-    "PUSH CHEST DELTS",
-    "PULL ROWS",
-    "LEGS HAMSTRINGS"
+    "PUSH",
+    "PULL",
+    "LEGS",
+    "REST"
   ],
   "workouts": {
-    "PUSH CHEST": {
-      "subtitle": "Push (Chest Focus)",
+    "PUSH": {
+      "subtitle": "Chest, Shoulders and Triceps",
       "exercises": [
-        {
-          "id": "ex017",
-          "sets": 3,
-          "reps": "8-12"
-        },
         {
           "id": "ex072",
           "sets": 3,
           "reps": "8-12"
         },
         {
-          "id": "ex018",
-          "sets": 2,
-          "reps": "12-20"
-        },
-        {
-          "id": "ex004",
+          "id": "ex359",
           "sets": 3,
           "reps": "12-20"
         },
@@ -42,8 +30,8 @@
         }
       ]
     },
-    "PULL WIDTH": {
-      "subtitle": "Pull (Lats) + Wrists",
+    "PULL": {
+      "subtitle": "Back and Biceps",
       "exercises": [
         {
           "id": "ex355",
@@ -56,145 +44,35 @@
           "reps": "8-12"
         },
         {
-          "id": "ex361",
-          "sets": 2,
-          "reps": "10-15"
-        },
-        {
           "id": "ex363",
+          "sets": 3,
+          "reps": "10-15"
+        }
+      ]
+    },
+    "LEGS": {
+      "subtitle": "Quads, Hamstrings and Calves",
+      "exercises": [
+        {
+          "id": "ex002",
           "sets": 3,
           "reps": "10-15"
         },
         {
-          "id": "ex366",
-          "sets": 2,
-          "reps": "12-20"
+          "id": "ex008",
+          "sets": 3,
+          "reps": "8-12"
+        },
+        {
+          "id": "ex030",
+          "sets": 3,
+          "reps": "10-15"
         }
       ]
     },
     "REST": {
       "subtitle": "Rest or Easy Walking",
       "exercises": []
-    },
-    "LEGS QUADS": {
-      "subtitle": "Quads, Hamstrings + Calves, Rear Delts and Abs",
-      "exercises": [
-        {
-          "id": "ex002",
-          "sets": 4,
-          "reps": "10-15"
-        },
-        {
-          "id": "ex008",
-          "sets": 4,
-          "reps": "8-12"
-        },
-        {
-          "id": "ex007",
-          "sets": 4,
-          "reps": "8-12"
-        },
-        {
-          "id": "ex033",
-          "sets": 2,
-          "reps": "12-20"
-        },
-        {
-          "id": "ex009",
-          "sets": 3,
-          "reps": "10-15"
-        }
-      ]
-    },
-    "PUSH CHEST DELTS": {
-      "subtitle": "Push (Upper Chest + Delts)",
-      "exercises": [
-        {
-          "id": "ex001",
-          "sets": 3,
-          "reps": "8-12"
-        },
-        {
-          "id": "ex005",
-          "sets": 2,
-          "reps": "8-12"
-        },
-        {
-          "id": "ex359",
-          "sets": 4,
-          "reps": "12-20"
-        },
-        {
-          "id": "ex018",
-          "sets": 2,
-          "reps": "12-20"
-        },
-        {
-          "id": "ex021",
-          "sets": 3,
-          "reps": "10-15"
-        }
-      ]
-    },
-    "PULL ROWS": {
-      "subtitle": "Pull (Rows) + Wrists",
-      "exercises": [
-        {
-          "id": "ex035",
-          "sets": 4,
-          "reps": "8-12"
-        },
-        {
-          "id": "ex280",
-          "sets": 3,
-          "reps": "8-12"
-        },
-        {
-          "id": "ex014",
-          "sets": 2,
-          "reps": "10-15"
-        },
-        {
-          "id": "ex023",
-          "sets": 2,
-          "reps": "10-15"
-        },
-        {
-          "id": "ex204",
-          "sets": 2,
-          "reps": "12-20"
-        }
-      ]
-    },
-    "LEGS HAMSTRINGS": {
-      "subtitle": "Hamstrings, Quads + Calves, Rear Delts and Abs",
-      "exercises": [
-        {
-          "id": "ex036",
-          "sets": 4,
-          "reps": "10-15"
-        },
-        {
-          "id": "ex002",
-          "sets": 3,
-          "reps": "12-20"
-        },
-        {
-          "id": "ex030",
-          "sets": 3,
-          "reps": "10-15"
-        },
-        {
-          "id": "ex033",
-          "sets": 3,
-          "reps": "12-20"
-        },
-        {
-          "id": "ex009",
-          "sets": 3,
-          "reps": "10-15"
-        }
-      ]
     }
   }
 }

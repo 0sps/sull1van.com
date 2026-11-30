@@ -194,7 +194,9 @@ function pageContext(page, names, bindings) {
         }
     };
     const sandbox = vm.createContext({ Date: FixedDate, document, elements, lbsToKg, kgToLbs: kg => kg / 0.45359237, displayWeight,
+        trainingPlanData: null,
         formatWeightLbs: kg => `${displayWeight(kg)} lbs`, DateFormats: { SHORT: {}, LONG: {} }, ...bindings });
+    vm.runInContext(fs.readFileSync(path.join(root, 'js/workout-date.js'), 'utf8'), sandbox);
     for (const name of names) {
         const match = source.match(new RegExp(`^        (?:async )?function ${name}\\([^]*?\\n        }`, 'm'));
         assert.ok(match, `${name} exists in ${page}`);
@@ -336,7 +338,7 @@ test('Coach modal renders an honest starting state without invented weight or hi
     assert.ok(!/undefined|NaN/.test(html));
 });
 test('dashboard uses the real weekly plan and the shared coach for every eligible scheduled lift', () => {
-    const trainingPlanData = JSON.parse(fs.readFileSync(path.join(root, 'training-plan.json')));
+    const trainingPlanData = JSON.parse(fs.readFileSync(path.join(root, 'training-plan-bodybuilding-adapted.json')));
     const progressionPlanData = JSON.parse(fs.readFileSync(path.join(root, 'progression-plan.json')));
     const exercisesData = JSON.parse(fs.readFileSync(path.join(root, 'exercises.json')));
     const workoutLogs = [{ date: '2026-09-26', exercises: [{ id: 'ex009', sets: [
@@ -396,6 +398,29 @@ test('scheduled repeat days get coaching guidance instead of a recovery placehol
     sandbox.updateStats();
     assert.equal(sandbox.elements.get('coachFocusValue').textContent, 'Test lift');
     assert.ok(sandbox.elements.get('coachFocusDetail').textContent.includes('Build estimated strength'));
+});
+
+test('the rolling plan starts on Push, numbers the selector lifts, and recommends two working sets', () => {
+    const trainingPlanData = JSON.parse(fs.readFileSync(path.join(root, 'training-plan.json')));
+    const exercisesData = JSON.parse(fs.readFileSync(path.join(root, 'exercises.json')));
+    trainingPlanData.lastGeneratedAt = now.toISOString();
+    const coach = window.WorkoutCoach.create({ getExerciseData: id => exercisesData[id], lbsToKg, displayWeight });
+    const app = pageContext('app.html', ['setTodaysWorkout', 'switchWorkout', 'getWorkoutData', 'getWorkoutDayNumber'], {
+        trainingPlanData, openModal() {}, updateWorkoutDisplay() {}, escapeHtml: String
+    });
+    app.setTodaysWorkout();
+    app.switchWorkout();
+    const selector = app.elements.get('daySelector').innerHTML;
+    assert.equal(app.currentWorkoutDay, 0);
+    assert.deepEqual(selector.match(/LIFT \d+/g), ['LIFT 1', 'LIFT 2', 'LIFT 3']);
+    assert.equal((selector.match(/day-selector-item/g) || []).length, 4);
+    assert.match(selector, />REST</);
+    assert.doesNotMatch(selector, /Sunday|Monday|Tuesday/);
+
+    const progression = pageContext('progression.html', ['getTodaysAdvice'], { coach, trainingPlanData });
+    const advice = progression.getTodaysAdvice();
+    assert.deepEqual(Array.from(advice, lift => lift.exerciseId).sort(), ['ex019', 'ex072', 'ex359']);
+    assert.ok(advice.every(lift => lift.requiredWorkingSets === 2));
 });
 test('workout UI files exclude the explicitly prohibited vocabulary', () => {
     for (const file of ['app.html', 'progression.html', 'js/coach.js']) {

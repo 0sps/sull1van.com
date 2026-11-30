@@ -201,7 +201,7 @@ Configuration files:
 | File | Purpose |
 | --- | --- |
 | `exercises.json` | Canonical exercise catalog keyed by exercise ids like `ex001`. Optional `1repmaxformula` expressions use `w` for weight and `r` for reps. Includes `lastUpdatedDate`; never synced to Firestore. |
-| `training-plan.json` | Seven-day schedule and workout definitions. The `schedule` array maps Sunday through Saturday. `lastGeneratedAt` determines whether the bundled plan or Firestore plan is newer during automatic sync. |
+| `training-plan.json` | Schedule and workout definitions. With `cycleLengthDays`, `schedule` lists the days in the rotation, including rest. The local date of `lastGeneratedAt` is Day 1. Plans without `cycleLengthDays` map Sunday through Saturday. `lastGeneratedAt` also determines which plan is newer during automatic sync. |
 | `progression-plan.json` | Progression block metadata, target weights, baseline policy, and recommendation defaults. |
 
 ## Workout Logging Flow
@@ -277,7 +277,7 @@ workouts/
 │   ├── coach.js                     # progression recommendation engine
 │   └── records.js                   # shared active-season PR calculations
 ├── exercises.json                   # canonical exercise catalog
-├── training-plan.json               # seed weekly plan
+├── training-plan.json               # bundled training plan
 ├── progression-plan.json            # seed progression targets
 ├── service-worker.js                # PWA cache logic
 ├── manifest.json                    # PWA manifest

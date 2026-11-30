@@ -15,7 +15,7 @@ function setup() {
     const modals = [];
     const logs = [];
     const context = vm.createContext({
-        isSaving: false, currentWorkoutDay: 1, extraCreditExerciseIds: [],
+        isSaving: false, currentWorkoutDay: 1, extraCreditExerciseIds: [], trainingPlanData: {},
         currentExerciseData: { '1_ex366': { 0: { reps: '15' } } },
         currentSetCounts: { '1_ex366': 1 }, completedExerciseState: {}, exercisePrResults: {},
         EXTRA_CREDIT_PICKS: { ex367: { reps: '12–20' } }, CONFIG: { LOCAL_STORAGE_TTL: 172800000 },
@@ -29,7 +29,7 @@ function setup() {
         localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) }
     });
     for (const name of ['getExtraCreditExercises', 'addExtraCreditExercise', 'removeExtraCreditExercise',
-        'saveWorkoutProgress', 'loadWorkoutProgress', 'completeWorkout']) {
+        'getWorkoutProgressDayKey', 'saveWorkoutProgress', 'loadWorkoutProgress', 'completeWorkout']) {
         const match = source.match(new RegExp(`^        (?:async )?function ${name}\\([^]*?\\n        }`, 'm'));
         assert.ok(match, name);
         vm.runInContext(match[0], context);
@@ -78,5 +78,22 @@ test('extra selections and entered sets stay scoped to a day and reject duplicat
     context.removeExtraCreditExercise('ex367');
     assert.deepEqual(clone(context.extraCreditExerciseIds), []);
     assert.equal(context.currentExerciseData.bonus_1_ex367, undefined);
+    assert.equal(context.currentExerciseData['1_ex366'][0].reps, '15');
+});
+
+test('a rolling plan uses its own drafts without inheriting a weekday draft at the same index', () => {
+    const { context } = setup();
+    context.saveWorkoutProgress();
+
+    context.trainingPlanData = { cycleLengthDays: 4, lastGeneratedAt: '2026-11-30T18:00:00Z' };
+    assert.equal(context.loadWorkoutProgress(), false);
+    context.currentExerciseData = { '1_ex355': { 0: { reps: '10' } } };
+    context.saveWorkoutProgress();
+    context.currentExerciseData = {};
+    assert.equal(context.loadWorkoutProgress(), true);
+    assert.equal(context.currentExerciseData['1_ex355'][0].reps, '10');
+
+    context.trainingPlanData = {};
+    assert.equal(context.loadWorkoutProgress(), true);
     assert.equal(context.currentExerciseData['1_ex366'][0].reps, '15');
 });

@@ -854,6 +854,7 @@
 
     <script src="js/config.js"></script>
     <script src="js/config-loader.js"></script>
+    <script src="js/workout-date.js"></script>
     <script src="js/strength.js"></script>
     <script src="js/coach.js"></script>
     <script src="js/records.js"></script>
@@ -1068,7 +1069,7 @@
             const schedule = trainingPlanData.schedule || [];
             const seen = new Set();
 
-            const today = new Date().getDay();
+            const today = WorkoutDate.getScheduleDayIndex(trainingPlanData);
             const nextDays = schedule.slice(today).concat(schedule.slice(0, today));
             nextDays.forEach(dayName => {
                 const workout = trainingPlanData.workouts?.[dayName];
@@ -1200,7 +1201,7 @@
         }
 
         function getSharedSeasonSnapshot() {
-            const todayWorkoutKey = trainingPlanData.schedule?.[new Date().getDay()];
+            const todayWorkoutKey = trainingPlanData.schedule?.[WorkoutDate.getScheduleDayIndex(trainingPlanData)];
             const todayWorkout = trainingPlanData.workouts?.[todayWorkoutKey];
             return coach.getSeasonSnapshot({
                 plannedExercises: todayWorkout?.exercises || [],
@@ -1260,7 +1261,7 @@
         }
 
         function getTodaysAdvice() {
-            const key = trainingPlanData.schedule?.[new Date().getDay()];
+            const key = trainingPlanData.schedule?.[WorkoutDate.getScheduleDayIndex(trainingPlanData)];
             return coach.getWorkoutAdvice(trainingPlanData.workouts?.[key]?.exercises || []);
         }
 

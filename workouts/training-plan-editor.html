@@ -646,12 +646,12 @@
         </nav>
 
         <p class="page-copy">
-            Edit the weekly schedule and exercise prescriptions. Changes stay local on this page until you submit and confirm,
+            Edit the training schedule and exercise prescriptions. Changes stay local on this page until you submit and confirm,
             then the plan is synced to the server.
         </p>
 
         <main class="editor-layout">
-            <section class="panel" aria-label="Seven day plan editor">
+            <section class="panel" aria-label="Training plan editor">
                 <div class="mode-switch" role="radiogroup" aria-label="Training plan entry mode">
                     <label class="mode-option">
                         <input type="radio" name="planMode" value="build" checked>
@@ -665,7 +665,7 @@
 
                 <div id="buildModeContent">
                     <div class="panel-title">
-                        <h2>Weekly Schedule</h2>
+                        <h2 id="scheduleHeading">Schedule</h2>
                         <span id="planName" class="hint"></span>
                     </div>
 
@@ -695,6 +695,7 @@
                         <h2>Import JSON</h2>
                         <span class="hint">Paste the full training plan object.</span>
                     </div>
+                    <p class="hint">For a rolling plan, set cycleLengthDays to the number of schedule entries, including rest days.</p>
                     <div class="field full">
                         <label for="importJsonInput">Training Plan JSON</label>
                         <textarea id="importJsonInput" spellcheck="false" autocomplete="off" placeholder='{"schedule":["REST","REST","REST","REST","REST","REST","REST"],"workouts":{"REST":{"subtitle":"Recovery","exercises":[]}}}'></textarea>
@@ -707,7 +708,7 @@
                 </div>
 
                 <div class="actions">
-                    <span class="hint">Saved format remains schedule plus workouts map, plus a debug timestamp.</span>
+                    <span class="hint">Saving a rolling plan starts its cycle on the save date.</span>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                         <button id="validateBtn" class="btn" type="button">Validate Plan</button>
                         <button id="submitBtn" class="btn btn-primary" type="button" disabled>Submit Training Plan</button>
@@ -1011,8 +1012,9 @@
         function createEditorDays(trainingPlan) {
             const schedule = Array.isArray(trainingPlan?.schedule) ? trainingPlan.schedule : [];
             const workouts = trainingPlan?.workouts && typeof trainingPlan.workouts === 'object' ? trainingPlan.workouts : {};
+            const labels = trainingPlan?.cycleLengthDays ? schedule.map((_, index) => `Day ${index + 1}`) : DAYS;
 
-            return DAYS.map((day, index) => {
+            return labels.map((day, index) => {
                 const workoutName = String(schedule[index] || 'REST').trim() || 'REST';
                 const workout = workouts[workoutName] || { subtitle: '', exercises: [] };
                 return {
@@ -1041,9 +1043,11 @@
         }
 
         function renderDayGrid() {
+            const isRolling = Boolean(originalTrainingPlan?.cycleLengthDays);
+            document.getElementById('scheduleHeading').textContent = isRolling ? 'Rolling Schedule' : 'Weekly Schedule';
             el.dayGrid.innerHTML = editorDays.map((day, index) => `
                 <button class="day-button ${index === selectedDayIndex ? 'active' : ''}" type="button" data-day-index="${index}">
-                    <strong>${DAYS[index].slice(0, 3)}</strong>
+                    <strong>${isRolling ? day.day : day.day.slice(0, 3)}</strong>
                     <span>${escapeHtml(day.workoutName || 'Missing')}</span>
                 </button>
             `).join('');
@@ -1301,6 +1305,7 @@
         function buildTrainingPlan() {
             const schedule = editorDays.map((day) => String(day.workoutName || '').trim());
             const workouts = {};
+            const cycleLengthDays = originalTrainingPlan?.cycleLengthDays;
 
             editorDays.forEach((day) => {
                 const workoutName = String(day.workoutName || '').trim();
@@ -1310,7 +1315,10 @@
 
             return {
                 ...(originalTrainingPlan?.name ? { name: originalTrainingPlan.name } : {}),
-                _READ_THIS_BEFORE_EDITING: "The 'schedule' array below MUST have exactly 7 items that map to [Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday] in that order. Index 0 = Sunday, Index 6 = Saturday. Use 'REST' for rest days.",
+                _READ_THIS_BEFORE_EDITING: cycleLengthDays
+                    ? "Set cycleLengthDays to the number of schedule entries, including rest days. The local date of lastGeneratedAt is Day 1. Use 'REST' for rest days."
+                    : "The 'schedule' array below MUST have exactly 7 items that map to [Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday] in that order. Index 0 = Sunday, Index 6 = Saturday. Use 'REST' for rest days.",
+                ...(cycleLengthDays ? { cycleLengthDays } : {}),
                 schedule,
                 workouts
             };
@@ -1376,8 +1384,14 @@
                 return { valid: false, errors: ['Training plan must be one JSON object.'] };
             }
 
-            if (!Array.isArray(plan.schedule) || plan.schedule.length !== 7) {
-                errors.push('Schedule must contain exactly 7 entries.');
+            const isRolling = Object.hasOwn(plan, 'cycleLengthDays');
+            const expectedLength = isRolling ? plan.cycleLengthDays : DAYS.length;
+            if (isRolling && (!Number.isInteger(expectedLength) || expectedLength < 1)) {
+                return { valid: false, errors: ['cycleLengthDays must be a positive integer.'] };
+            }
+
+            if (!Array.isArray(plan.schedule) || plan.schedule.length !== expectedLength) {
+                errors.push(`Schedule must contain exactly ${expectedLength} entries.`);
                 return { valid: false, errors };
             }
 
@@ -1395,19 +1409,20 @@
                 (plan.schedule || []).map((workoutName) => String(workoutName || '').trim()).filter(Boolean)
             );
             (plan.schedule || []).forEach((workoutName, dayIndex) => {
+                const label = isRolling ? `Day ${dayIndex + 1}` : DAYS[dayIndex];
                 const trimmedName = String(workoutName || '').trim();
                 if (typeof workoutName !== 'string' || workoutName !== trimmedName) {
-                    errors.push(`${DAYS[dayIndex] || `Day ${dayIndex + 1}`} needs a workout name without surrounding whitespace.`);
+                    errors.push(`${label} needs a workout name without surrounding whitespace.`);
                 }
                 if (!trimmedName) {
-                    errors.push(`${DAYS[dayIndex] || `Day ${dayIndex + 1}`} needs a workout name.`);
+                    errors.push(`${label} needs a workout name.`);
                     return;
                 }
                 if (trimmedName.length > 100) {
-                    errors.push(`${DAYS[dayIndex] || `Day ${dayIndex + 1}`} workout name is too long (max 100 characters).`);
+                    errors.push(`${label} workout name is too long (max 100 characters).`);
                 }
                 if (!workouts[trimmedName]) {
-                    errors.push(`${DAYS[dayIndex] || `Day ${dayIndex + 1}`} references missing workout "${trimmedName}".`);
+                    errors.push(`${label} references missing workout "${trimmedName}".`);
                 }
             });
 
@@ -1416,7 +1431,7 @@
                     errors.push('Workout names must be nonempty and have no surrounding whitespace.');
                 }
                 if (!scheduledWorkouts.has(String(workoutName || '').trim())) {
-                    errors.push(`Workout "${workoutName}" is not referenced by the 7-day schedule.`);
+                    errors.push(`Workout "${workoutName}" is not referenced by the schedule.`);
                 }
                 if (String(workoutName || '').trim().length > 100) {
                     errors.push(`Workout "${workoutName}" name is too long (max 100 characters).`);

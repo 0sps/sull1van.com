@@ -46,6 +46,23 @@ test('unchanged repeated DST hour preserves the original instant', () => {
     `);
 });
 
+test('rolling schedules advance at local midnight across daylight saving and wrap after rest', () => {
+    inTimezone('America/New_York', `
+        const plan = { cycleLengthDays: 4, lastGeneratedAt: '2026-03-08T03:00:00Z' };
+        const datesAndIndices = [
+            ['2026-03-07T08:00:00-05:00', 0],
+            ['2026-03-08T00:00:00-05:00', 1],
+            ['2026-03-09T00:00:00-04:00', 2],
+            ['2026-03-10T00:00:00-04:00', 3],
+            ['2026-03-11T00:00:00-04:00', 0]
+        ];
+        for (const [date, index] of datesAndIndices) {
+            assert.equal(dates.getScheduleDayIndex(plan, new Date(date)), index);
+        }
+        assert.equal(dates.getScheduleDayIndex({}, new Date('2026-03-11T00:00:00-04:00')), 3);
+    `);
+});
+
 test('invalid dates and nonexistent DST times are rejected', () => {
     inTimezone('America/Chicago', `
         for (const value of ['', 'invalid', '2026-02-30T12:00:00', '2026-10-06T24:00:00', '2026-03-08T02:30:00']) {

@@ -40,7 +40,20 @@
         return date.toISOString();
     }
 
-    const api = { toInputValue, fromInputValue, assertNotFuture };
+    function getScheduleDayIndex(plan, date = new Date()) {
+        const length = plan?.cycleLengthDays;
+        if (!Number.isInteger(length) || length < 1) return date.getDay();
+
+        const anchor = new Date(plan.lastGeneratedAt || '');
+        if (!Number.isFinite(anchor.getTime())) return 0;
+
+        // Count local calendar days so daylight saving changes cannot shift the rotation.
+        const calendarDay = value => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+        const elapsedDays = (calendarDay(date) - calendarDay(anchor)) / 86400000;
+        return Math.max(0, elapsedDays) % length;
+    }
+
+    const api = { toInputValue, fromInputValue, assertNotFuture, getScheduleDayIndex };
     root.WorkoutDate = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

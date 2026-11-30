@@ -100,3 +100,22 @@ test('malformed schedules report validation errors and numeric names stay invali
         assert.equal(c.validatePlan(plan).valid, false);
     }
 });
+
+test('the visual editor preserves the rolling schedule and validates its length', () => {
+    const { context: c } = harness();
+    const plan = JSON.parse(fs.readFileSync(path.join(__dirname, '../training-plan.json'), 'utf8'));
+    c.exercisesData = JSON.parse(fs.readFileSync(path.join(__dirname, '../exercises.json'), 'utf8'));
+    c.originalTrainingPlan = plan;
+    c.clone = clone;
+    for (const name of ['createEditorDays', 'getEditorWorkoutDefinition', 'buildTrainingPlan']) loadFunction(c, name);
+    c.editorDays = c.createEditorDays(plan);
+    c.planMode = 'build';
+    assert.deepEqual(Array.from(c.editorDays, day => day.day), ['Day 1', 'Day 2', 'Day 3', 'Day 4']);
+    const rebuilt = clone(c.buildTrainingPlan());
+    const { lastGeneratedAt, ...expected } = plan;
+    assert.deepEqual(rebuilt, expected);
+    assert.equal(c.validatePlan(rebuilt).valid, true);
+    for (const cycleLengthDays of [0, '4', 3, 4.5]) {
+        assert.equal(c.validatePlan({ ...rebuilt, cycleLengthDays }).valid, false);
+    }
+});

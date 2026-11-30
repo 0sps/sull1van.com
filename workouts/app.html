@@ -2633,7 +2633,7 @@
         let workoutLogs = [];
         let recordHistoryLogs = [];
         let oldestLoadedWorkoutSnapshot = null;
-        let currentWorkoutDay = 0; // Index 0-6
+        let currentWorkoutDay = 0; // Index into the training plan schedule
         let currentExerciseData = {};
         let extraCreditExerciseIds = [];
         const EXTRA_CREDIT_PICKS = {
@@ -3345,9 +3345,18 @@
                 label: 'training plan',
                 jsonPath: 'training-plan.json',
                 apply(data) {
+                    const previousPlan = trainingPlanData;
                     trainingPlanData = data;
-                    updateWorkoutDisplay(false);
+                    const rotationChanged = (previousPlan?.cycleLengthDays || data.cycleLengthDays) &&
+                        (previousPlan?.cycleLengthDays !== data.cycleLengthDays || previousPlan?.lastGeneratedAt !== data.lastGeneratedAt);
+                    if (rotationChanged) {
+                        setTodaysWorkout();
+                        if (loadWorkoutProgress()) renderExercises();
+                    } else {
+                        updateWorkoutDisplay(false);
+                    }
                     renderPlanView();
+                    updateStats();
                 }
             },
             progressionPlan: {
@@ -3610,6 +3619,13 @@
             const workout = getWorkoutData(dayIndex);
             if (!workout || workout.exercises.length === 0) return 'REST';
             return `DAY ${getWorkoutDayNumber(dayIndex)}`;
+        }
+
+        function getWorkoutProgressDayKey() {
+            if (trainingPlanData?.cycleLengthDays) {
+                return `${trainingPlanData.lastGeneratedAt}:${currentWorkoutDay}`;
+            }
+            return currentWorkoutDay;
         }
 
         // --- Firebase Error Handling Wrapper ---
@@ -3891,7 +3907,7 @@
                         }
                     } catch (e) { }
                 }
-                allProgress[currentWorkoutDay] = {
+                allProgress[getWorkoutProgressDayKey()] = {
                     workoutDay: currentWorkoutDay, // kept inside for safety
                     exerciseData: currentExerciseData,
                     setCounts: currentSetCounts,
@@ -3953,7 +3969,7 @@
                     }
                 }
 
-                const currentData = allProgress[currentWorkoutDay];
+                const currentData = allProgress[getWorkoutProgressDayKey()];
                 if (currentData) {
                     currentExerciseData = currentData.exerciseData || {};
                     currentSetCounts = currentData.setCounts || {};
@@ -3981,8 +3997,9 @@
                     return;
                 }
 
-                if (allProgress[currentWorkoutDay]) {
-                    delete allProgress[currentWorkoutDay];
+                const dayKey = getWorkoutProgressDayKey();
+                if (allProgress[dayKey]) {
+                    delete allProgress[dayKey];
                     if (Object.keys(allProgress).length === 0) {
                         localStorage.removeItem(key);
                     } else {
@@ -4319,7 +4336,7 @@
             document.getElementById('currentDateFull').textContent = formatDate(now);
         }
         function setTodaysWorkout() {
-            currentWorkoutDay = new Date().getDay();
+            currentWorkoutDay = WorkoutDate.getScheduleDayIndex(trainingPlanData);
             updateWorkoutDisplay(true);
         }
         function updateWorkoutDisplay(clearProgress = false) {
@@ -5764,7 +5781,7 @@
             openModal('historyModal');
         }
         function updateStats() {
-            const todaysWorkout = getWorkoutData(new Date().getDay());
+            const todaysWorkout = getWorkoutData(WorkoutDate.getScheduleDayIndex(trainingPlanData));
             const snapshot = coach.getSeasonSnapshot({
                 plannedExercises: todaysWorkout?.exercises || [],
                 prWindowDays: 14,
@@ -5787,13 +5804,12 @@
         }
         function renderPlanView() {
             const container = document.getElementById('planDays');
-            const labels = dayNames.map((day, idx) => {
-                const w = getWorkoutData(idx);
-                return w.exercises.length === 0 ? `${day} (Off)` : day;
-            });
-            container.innerHTML = labels.map((label, idx) => {
+            container.innerHTML = (trainingPlanData.schedule || []).map((_, idx) => {
                 const workout = getWorkoutData(idx);
                 const isRest = workout.exercises.length === 0;
+                const label = trainingPlanData.cycleLengthDays
+                    ? `Cycle Day ${idx + 1}`
+                    : `${dayNames[idx]}${isRest ? ' (Off)' : ''}`;
                 return `
                 <div class="plan-day" id="plan-${idx}">
                     <div class="plan-day-header" onclick="togglePlanDay('${idx}')">
@@ -5855,17 +5871,17 @@
             openModal('exerciseModal');
         }
         function switchWorkout() {
-            const labels = dayNames.map((day, idx) => {
+            document.getElementById('daySelector').innerHTML = (trainingPlanData.schedule || []).map((_, idx) => {
                 const workout = getWorkoutData(idx);
-                return workout.exercises.length === 0 ? `${day} - Rest` : `${day} - Day ${getWorkoutDayNumber(idx)}`;
-            });
-            document.getElementById('daySelector').innerHTML = labels.map((label, idx) => {
-                const workout = getWorkoutData(idx);
+                const isRest = workout.exercises.length === 0;
+                const label = trainingPlanData.cycleLengthDays
+                    ? (isRest ? '' : `LIFT ${getWorkoutDayNumber(idx)}`)
+                    : `${dayNames[idx]} - ${isRest ? 'Rest' : `Day ${getWorkoutDayNumber(idx)}`}`;
                 const isCurrent = idx === currentWorkoutDay;
                 return `
                 <div class="day-selector-item ${isCurrent ? 'active' : ''}" onclick="selectWorkoutDay(${idx})">
                     <div class="exercise-name text-lg">${escapeHtml(workout.name)}</div>
-                    <div class="text-muted-xs">${escapeHtml(label)}</div>
+                    ${label ? `<div class="text-muted-xs">${escapeHtml(label)}</div>` : ''}
                 </div>`;
             }).join('');
             openModal('switchModal');
@@ -5906,7 +5922,8 @@
                     const tabName = tab.dataset.tab;
                     if (tabName === 'workout') {
                         if (isSaving) return;
-                        const todaysDay = new Date().getDay();
+                        updateCurrentDate();
+                        const todaysDay = WorkoutDate.getScheduleDayIndex(trainingPlanData);
                         const workoutTab = document.getElementById('workoutTab');
                         const isWorkoutTabVisible = workoutTab.style.display !== 'none';
                         const isShowingToday = currentWorkoutDay === todaysDay;
@@ -5920,6 +5937,7 @@
                         if (loadWorkoutProgress()) {
                             renderExercises();
                         }
+                        updateStats();
                     }
                     document.querySelectorAll('.nav-tab[data-tab]').forEach(t => t.classList.remove('active'));
                     tab.classList.add('active');
