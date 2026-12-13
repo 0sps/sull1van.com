@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../app.html'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../js/workout-app.js'), 'utf8');
 const WorkoutDate = require('../js/workout-date.js');
 const clone = value => JSON.parse(JSON.stringify(value));
 
@@ -18,6 +18,7 @@ function harness() {
         exercises: [{ id: 'ex001', name: 'Bench press', sets: [{ weight: 50, reps: 8, isWarmup: false }] }] };
     const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const context = vm.createContext({
+        ...require('../js/workout-logic.js'),
         editingLogData: null, isSaving: false, pendingWorkoutData: null, workoutLogs: [original], WorkoutDate,
         document: { getElementById(id) {
             if (!elements.has(id)) elements.set(id, {
@@ -31,7 +32,6 @@ function harness() {
         findSeasonLog: id => context.workoutLogs.find(log => log.id === id), formatDateFull: date => date.toISOString(),
         escapeHtml: escape, escapeAttr: escape, escapeInlineJsString: escape,
         displayWeight: kg => Math.round(kg / 0.45359237), lbsToKg: lbs => lbs * 0.45359237,
-        validateWorkoutInput: (type, value) => ({ sanitizedValue: value }),
         closeModal: id => modals.push(`close:${id}`), openModal: id => modals.push(`open:${id}`),
         showNotification: () => { throw new Error('Unexpected notification'); },
         saveToFirebase: async (log, options) => { saves.push({ log: clone(log), options }); return true; },
@@ -39,10 +39,11 @@ function harness() {
         renderRecentLogs() {}, updateStats() {}, renderFullHistory() {}, console,
         showButtonSuccess: (btn, text, time, callback) => callback()
     });
-    for (const name of ['generateSetHTML', 'generateExerciseHTML', 'loadWorkoutForEditing', 'renderEditExercises',
+    for (const name of ['loadWorkoutForEditing', 'renderEditExercises',
         'renderEditExercisePicker', 'addExerciseToEdit', 'addEditSet', 'removeEditSet', 'updateEditExerciseData',
-        'removeExerciseFromEdit', 'closeEditModal', 'validateAndCleanWorkout', 'saveEditedWorkout', 'finalizeEditedWorkoutSave']) {
-        const match = source.match(new RegExp(`^        (?:async )?function ${name}\\([^]*?\\n        }`, 'm'));
+        'removeExerciseFromEdit', 'closeEditModal', 'saveEditedWorkout', 'finalizeEditedWorkoutSave',
+        'confirmCompleteWorkout', 'closeZeroRepsModal']) {
+        const match = source.match(new RegExp(`^( *)(?:async )?function ${name}\\([^]*?\\n\\1}`, 'm'));
         assert.ok(match, `${name} exists`);
         vm.runInContext(match[0], context);
     }
@@ -145,4 +146,25 @@ test('blank new exercises go through the existing empty-set confirmation before 
     assert.ok(h.modals.includes('open:zeroRepsModal'));
     assert.equal(h.original.exercises.length, 1);
     assert.equal(h.context.editingLogData.exercises.length, 2);
+});
+
+test('a failed save skips empty sets in the write but preserves the visible indices for retry', async () => {
+    const { context: c, saves } = harness();
+    c.loadWorkoutForEditing('original-id');
+    c.addEditSet(0);
+    c.updateEditExerciseData(0, 1, 'reps', '11');
+    c.updateEditExerciseData(0, 0, 'reps', '');
+    const retry = c.saveToFirebase;
+    let attempted;
+    c.saveToFirebase = async log => { attempted = clone(log); return false; };
+    c.showNotification = () => {};
+    await c.saveEditedWorkout();
+    await c.confirmCompleteWorkout();
+    assert.deepEqual(attempted.exercises[0].sets.map(s => s.reps), [11]);
+    assert.equal(c.editingLogData.exercises[0].sets.length, 2);
+    c.updateEditExerciseData(0, 0, 'reps', '4');
+    c.updateEditExerciseData(0, 1, 'reps', '12');
+    c.saveToFirebase = retry;
+    await c.saveEditedWorkout();
+    assert.deepEqual(saves[0].log.exercises[0].sets.map(s => s.reps), [4, 12]);
 });

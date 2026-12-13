@@ -73,8 +73,8 @@ test('invalid dates and nonexistent DST times are rejected', () => {
 });
 
 test('editing workout dates reorders recent and season history and removes pre-season entries', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../app.html'), 'utf8');
-    const functionSource = source.slice(source.indexOf('        function upsertRecordHistoryLog('), source.indexOf('        function removeRecordHistoryLog('));
+    const source = fs.readFileSync(path.resolve(__dirname, '../js/workout-app.js'), 'utf8');
+    const functionSource = source.slice(source.indexOf('function upsertRecordHistoryLog('), source.indexOf('function removeRecordHistoryLog('));
     const context = vm.createContext({ assert });
     vm.runInContext(`
         const activeSeason = { startDate: '2026-09-01' };
@@ -101,8 +101,8 @@ test('editing workout dates reorders recent and season history and removes pre-s
 });
 
 test('main workout editor saves the selected date without changing identity or lifts', async () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../app.html'), 'utf8');
-    const functionSource = source.slice(source.indexOf('        async function saveEditedWorkout('), source.indexOf('        async function finalizeEditedWorkoutSave('));
+    const source = fs.readFileSync(path.resolve(__dirname, '../js/workout-app.js'), 'utf8');
+    const functionSource = source.slice(source.indexOf('async function saveEditedWorkout('), source.indexOf('async function finalizeEditedWorkoutSave('));
     const dateInput = { value: '2026-01-15T14:05:09', reportValidity: () => true };
     const log = { id: 'original-id', revision: 4, date: '2026-10-06T19:05:09.678Z', exercises: [{ id: 'lift', sets: [{ reps: 8, weight: 50 }] }] };
     let saved = false;

@@ -95,18 +95,6 @@
             );
         }
 
-        function getFirstSeasonMark(logs, exerciseId) {
-            const orderedLogs = (logs || []).slice().sort((a, b) => new Date(a.date) - new Date(b.date));
-            for (const log of orderedLogs) {
-                const exerciseSets = (log.exercises || [])
-                    .filter(exercise => exercise.id === exerciseId)
-                    .flatMap(exercise => exercise.sets || []);
-                const mark = getBestMark(exerciseId, exerciseSets);
-                if (mark) return { ...mark, date: log.date };
-            }
-            return null;
-        }
-
         function compareMarks(current, previousBest) {
             if (!current) return { isPR: false, matchedPR: false };
             if (!previousBest) return { isPR: true, matchedPR: false };
@@ -154,7 +142,7 @@
             return candidate.estimatedMaxKg > existing.estimatedMaxKg + ESTIMATE_EPSILON_KG;
         }
 
-        function buildEvaluation(exerciseId, current, previousBest, historicalBaseline) {
+        function buildEvaluation(exerciseId, current, previousBest) {
             if (!current) {
                 return {
                     isPR: false,
@@ -162,13 +150,11 @@
                     matchedPR: false,
                     current: null,
                     previousBest: null,
-                    seasonBaseline: null,
                     records: []
                 };
             }
 
             const comparison = compareMarks(current, previousBest);
-            const seasonBaseline = historicalBaseline || { ...current, date: null };
             const records = comparison.isPR
                 ? [buildRecord(current, previousBest, comparison.matchedPR)]
                 : [];
@@ -179,7 +165,6 @@
                 matchedPR: comparison.matchedPR,
                 current,
                 previousBest,
-                seasonBaseline,
                 records
             };
         }
@@ -188,8 +173,7 @@
             const current = getBestMark(exerciseId, currentSets);
             const historicalSets = getExerciseSetsFromLogs(historicalLogs, exerciseId);
             const previousBest = getBestMark(exerciseId, historicalSets);
-            const historicalBaseline = getFirstSeasonMark(historicalLogs, exerciseId);
-            return buildEvaluation(exerciseId, current, previousBest, historicalBaseline);
+            return buildEvaluation(exerciseId, current, previousBest);
         }
 
         function evaluateExercise(exerciseId, currentSets) {
@@ -199,7 +183,6 @@
         function getPRTimeline() {
             const events = [];
             const bestMarksByExercise = new Map();
-            const baselinesByExercise = new Map();
             const logs = getSeasonLogs().slice().sort((a, b) => new Date(a.date) - new Date(b.date));
 
             logs.forEach(log => {
@@ -217,8 +200,7 @@
                 exercisesById.forEach(exercise => {
                     const current = getBestMark(exercise.id, exercise.sets);
                     const previousBest = bestMarksByExercise.get(exercise.id) || null;
-                    const historicalBaseline = baselinesByExercise.get(exercise.id) || null;
-                    const result = buildEvaluation(exercise.id, current, previousBest, historicalBaseline);
+                    const result = buildEvaluation(exercise.id, current, previousBest);
 
                     if (result.isPR) {
                         events.push({
@@ -231,14 +213,10 @@
                             matchedPR: result.matchedPR,
                             current: result.current,
                             previousBest: result.previousBest,
-                            seasonBaseline: result.seasonBaseline,
                             records: result.records
                         });
                     }
 
-                    if (current && !historicalBaseline) {
-                        baselinesByExercise.set(exercise.id, { ...current, date: log.date });
-                    }
                     if (isMarkBetter(current, previousBest)) {
                         bestMarksByExercise.set(exercise.id, current);
                     }

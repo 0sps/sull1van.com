@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '..', 'app.html'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '..', 'js/workout-app.js'), 'utf8');
 function section(start, end) {
     const first = source.indexOf(start);
     const last = source.indexOf(end, first + start.length);
@@ -37,15 +37,18 @@ function harness({ logs = [], failRead = null } = {}) {
         },
         loadExerciseData: async () => true, loadTrainingPlan: async () => true,
         loadProgressionPlan: async () => true, loadActiveSeason: async () => true,
-        updateSyncStatus() {}, invalidateStatsCache() {}, showNotification() {},
-        updateCurrentDate() {}, setTodaysWorkout() {}, loadWorkoutProgress() {},
+        updateSyncStatus() {}, showNotification() {},
+        updateCurrentDate() {}, loadWorkoutProgress() {}, resetExtraCredit() {},
+        WorkoutDate: { getScheduleDayIndex: () => 0 }, trainingPlanData: {},
+        getCurrentWorkout: () => ({ name: 'Rest', exercises: [] }), getWorkoutDayBadge: () => '',
         renderExercises() { calls.rendered++; }, renderRecentLogs() {}, renderPlanView() {},
         renderLibrary() {}, updateStats() {}, setupTabs() {},
         setupEventHandlers() { calls.handlers++; }, openSeasonModal() {}
     });
     vm.runInContext([
-        section('        async function withFirebaseErrorHandling(', '        // Guards against rapid'),
-        section('        async function init()', '        function updateCurrentDate()')
+        section('async function withFirebaseErrorHandling(', '// Guards against rapid'),
+        section('async function init()', 'function updateCurrentDate()'),
+        section('function setTodaysWorkout()', 'function renderExercises()')
     ].join('\n'), c);
     return { c, calls, overlay, options };
 }

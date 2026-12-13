@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../app.html'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../js/workout-app.js'), 'utf8');
 const clone = value => JSON.parse(JSON.stringify(value));
 function section(start, end) {
     const a = source.indexOf(start), b = source.indexOf(end, a);
@@ -28,10 +28,10 @@ function deletionHarness({ pause, failure = false } = {}) {
         emptyStateHtml: () => 'No sets found', openModal() {}, closeModal() {},
         saveToFirebase: async log => { writes.push(clone(log)); if (pause) await pause; return !failure; },
         deleteFromFirebase: async () => true, upsertRecordHistoryLog() {}, removeRecordHistoryLog() {},
-        invalidateStatsCache() {}, renderRecentLogs() {}, updateStats() {}, renderFullHistory() {},
+        renderRecentLogs() {}, updateStats() {}, renderFullHistory() {},
         showNotification: (...args) => notices.push(args)
     });
-    vm.runInContext(section('        function flattenRecentSets()', '        function viewLogDetail('), context);
+    vm.runInContext(section('function flattenRecentSets()', 'function viewLogDetail('), context);
     context.renderDeleteSetList();
     return { context, elements, writes, notices };
 }
@@ -86,7 +86,7 @@ test('exercise history resolves exact IDs even when another exercise name contai
         formatDateFull: date => date.toISOString(), displayWeight: x => x, escapeHtml: String,
         formatLiftVolumeLbs: String, emptyStateHtml: () => '', openModal() {}
     });
-    vm.runInContext(section('        function showExerciseHistory(', '        function updateStats()'), context);
+    vm.runInContext(section('function showExerciseHistory(', 'function updateStats()'), context);
     context.showExerciseHistory('ex013');
     assert.equal(elements.get('historyModalTitle').textContent, 'LEG PRESS HISTORY');
     assert.match(elements.get('historyModalContent').innerHTML, /<strong>200 lbs<\/strong>/);
@@ -94,9 +94,86 @@ test('exercise history resolves exact IDs even when another exercise name contai
 });
 
 test('History buttons carry catalog IDs for delegated clicks', () => {
-    const context = vm.createContext({ escapeAttr: String, escapeHtml: String, formatLiftVolumeLbs: String });
-    vm.runInContext(section('        function generateExerciseHTML(', '        /**\n         * Generates HTML for a log entry'), context);
-    const html = context.generateExerciseHTML({ id: 'ex013', name: 'Leg Press' }, 'day_ex013', '');
+    const { generateExerciseHTML } = require('../js/workout-logic.js');
+    const html = generateExerciseHTML({ id: 'ex013', name: 'Leg Press' }, 'day_ex013', '');
     assert.match(html, /class="btn-history" data-exercise-id="ex013"/);
     assert.match(source, /const exerciseId = historyBtn.dataset.exerciseId;\s+if \(exerciseId\) showExerciseHistory\(exerciseId\);/);
+});
+
+test('Manual Log puts empty-set confirmation on top and clears the pending write on cancel', async () => {
+    const stack = [];
+    const document = {
+        getElementById: id => stack.find(m => m.id === id),
+        querySelectorAll: () => stack.filter(m => m.classList.contains('active')),
+        body: { appendChild(m) { stack.splice(stack.indexOf(m), 1); stack.push(m); } }
+    };
+    for (const id of ['zeroRepsModal', 'manualLogModal']) {
+        const classes = new Set();
+        const button = { focus() { document.activeElement = button; } };
+        stack.push({
+            id, classList: { contains: key => classes.has(key), add: key => classes.add(key), remove: key => classes.delete(key) },
+            setAttribute() {}, removeAttribute() {}, querySelector: selector => selector.startsWith('button') ? button : null
+        });
+    }
+    const [confirmation, manual] = stack;
+    const c = vm.createContext({
+        document, pendingWorkoutData: null, selectedManualExerciseId: 'ex001', manualSetCount: 2,
+        exercisesData: { ex001: { name: 'Bench' } }, manualLogData: { ex001: { 0: { reps: '8' } } },
+        ...require('../js/workout-logic.js'),
+        finalizeManualLogSave: () => assert.fail('Canceled log was saved')
+    });
+    vm.runInContext(section('const FOCUSABLE_SELECTOR', 'function showNotification('), c);
+    for (const name of ['submitManualLog', 'closeZeroRepsModal', 'confirmCompleteWorkout']) {
+        vm.runInContext(source.match(new RegExp('^( *)(?:async )?function ' + name + '\\([^]*?\\n\\1}', 'm'))[0], c);
+    }
+    c.openModal('manualLogModal');
+    const opener = document.activeElement;
+    await c.submitManualLog();
+    assert.equal(c.pendingWorkoutData.isManual, true);
+    assert.equal(stack.at(-1), confirmation);
+    assert.equal(manual.inert, true);
+    c.dispatchCloseModal('zeroRepsModal');
+    assert.equal(document.activeElement, opener);
+    assert.equal(manual.inert, false);
+    assert.equal(c.pendingWorkoutData, null);
+    await c.submitManualLog();
+    c.closeModal('manualLogModal');
+    assert.equal(document.querySelectorAll().length, 0);
+    assert.equal(c.pendingWorkoutData, null);
+    await c.confirmCompleteWorkout();
+});
+
+test('manual inputs unlock on failure and stay locked until a successful save finishes closing', async () => {
+    const elements = new Map();
+    const getElementById = id => {
+        if (!elements.has(id)) elements.set(id, {});
+        return elements.get(id);
+    };
+    let finish, afterSuccess;
+    const c = vm.createContext({
+        document: { getElementById }, isSaving: false, activeSeason: null, generateLogId: () => 'sample',
+        saveWorkoutLog: () => new Promise(resolve => { finish = resolve; }),
+        showButtonSuccess(btn, text, duration, callback) { if (callback) afterSuccess = callback; },
+        showNotification() {}, closeModal() {}, selectedManualExerciseId: 'ex001', manualLogData: { ex001: {} }
+    });
+    vm.runInContext(section('async function finalizeManualLogSave(', '// Public handlers'), c);
+    vm.runInContext(section('function openManualLogModal()', 'function searchManualExercises()'), c);
+    const inputs = getElementById('manualExerciseInputs');
+    for (const success of [false, true]) {
+        const saving = c.finalizeManualLogSave([]);
+        assert.equal(inputs.inert, true);
+        assert.equal(getElementById('manualExerciseSearch').inert, true);
+        finish(success);
+        await saving;
+        if (success) {
+            assert.equal(inputs.inert, true);
+            c.openManualLogModal();
+            assert.equal(c.selectedManualExerciseId, 'ex001');
+            afterSuccess();
+        } else {
+            assert.ok(c.manualLogData.ex001);
+        }
+        assert.equal(inputs.inert, false);
+        assert.equal(getElementById('submitManualLogBtn').disabled, false);
+    }
 });

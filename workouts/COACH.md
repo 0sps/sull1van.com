@@ -38,13 +38,17 @@ Bodyweight exercises and lifts configured with `1repmaxformula: "NONE"` are excl
 
 The shared exercise formula determines strength-based targets. Calendar goals remain chart references and do not force a heavier prescription.
 
+## Progression rendering
+
+Each full dashboard render builds one season snapshot. The season total counts records across the timeline, while the 14-day count uses recent PR events. The lift table reuses today's advice. Both charts use the selected row's daily values and baseline. Changing the lift only redraws the chart area.
+
 ## Loading and verification
 
 Both pages supply their full loaded season history, exercise metadata, season start, plan, and unit/date helpers. The app reads additional season documents when its initial workout window does not cover the season. A failed initial or continuation read blocks workout initialization and offers Retry so incomplete history cannot produce coach recommendations or PRs. Workout saves reject future timestamps, and the PR tracker excludes any future-dated historical records.
 
-`service-worker.js` uses cache `seans-log-v34`. App pages, the coach, strength, and records modules, shared styles, and plans use network-first loading with cached offline fallback.
+`service-worker.js` uses cache `seans-log-v37`. App pages, the coach, strength, and records modules, shared styles, and plans use network-first loading with cached offline fallback.
 
-Run the existing Node tests without launching a browser:
+Run the tests from the repository root. They load the logger modules directly and were verified with Node.js 22.22.
 
 ```sh
 node --test workouts/tests/*.test.cjs

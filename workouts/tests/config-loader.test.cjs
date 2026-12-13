@@ -36,9 +36,9 @@ function harness(page, { seed, remote = null, retryRemote = null, cached = null,
         fetchSeedConfig: async () => { calls.push('seed'); if (seedError) throw new Error('seed unavailable'); return clone(seed); }
     });
     vm.runInContext(loaderSource, context);
-    const html = fs.readFileSync(path.join(__dirname, '..', page === 'app' ? 'app.html' : 'progression.html'), 'utf8');
-    const start = html.indexOf(page === 'app' ? '        function assertUserConfigFirebaseReady(' : '        const configLoader =');
-    const end = html.indexOf(page === 'app' ? '        const CONFIG_SYNC_TARGETS =' : '        function normalizeActiveSeason(', start);
+    const html = fs.readFileSync(path.join(__dirname, '..', page === 'app' ? 'js/workout-app.js' : 'progression.html'), 'utf8');
+    const start = html.indexOf(page === 'app' ? 'function assertUserConfigFirebaseReady(' : '        const configLoader =');
+    const end = html.indexOf(page === 'app' ? 'const CONFIG_SYNC_TARGETS =' : 'function normalizeActiveSeason(', start);
     assert.ok(start >= 0 && end > start);
     vm.runInContext(html.slice(start, end), context);
     return { context, writes, cacheWrites, calls, load: (id, file, options) => context.loadUserConfig(id, file, options) };

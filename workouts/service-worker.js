@@ -1,7 +1,7 @@
 const CACHE_PREFIX = 'seans-log-';
-const CACHE_NAME = 'seans-log-v35';
+const CACHE_NAME = 'seans-log-v37';
 // Keep the service worker focused on the app shell and static configuration.
-const ASSETS_TO_CACHE = [
+const NETWORK_FIRST_ASSETS = [
     './index.html',
     './app.html',
     './training-plan-editor.html',
@@ -12,6 +12,10 @@ const ASSETS_TO_CACHE = [
     './js/config-loader.js',
     './css/base.css',
     './js/workout-date.js',
+    './js/workout-app.js',
+    './js/workout-logic.js',
+    './js/workout-storage.js',
+    './css/workout.css',
     './js/strength.js',
     './js/coach.js',
     './css/coach.css',
@@ -21,63 +25,27 @@ const ASSETS_TO_CACHE = [
     './exercises.json',
     './training-plan.json',
     './progression-plan.json',
-    './manifest.json',
-    './apple-touch-icon.png',
-    './maskable-icon.png',
+    './manifest.json'
+];
+// Resolve paths relative to the worker for both root and /workouts/ deployments.
+const NETWORK_FIRST_PATHS = new Set(NETWORK_FIRST_ASSETS.map(asset => new URL(asset, self.location.href).pathname));
+const ASSETS_TO_CACHE = [
+    ...NETWORK_FIRST_ASSETS,
+    './apple-touch-icon.png'
+];
+const OPTIONAL_FONTS = [
     'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&display=swap',
     'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap'
 ];
-const APP_SHELL_PATHS = new Set([
-    '/workouts/index.html',
-    '/workouts/app.html',
-    '/workouts/training-plan-editor.html',
-    '/workouts/progression.html',
-    '/workouts/body.html',
-    '/workouts/data.html',
-    '/index.html',
-    '/app.html',
-    '/training-plan-editor.html',
-    '/progression.html',
-    '/body.html',
-    '/data.html'
-]);
-const NETWORK_FIRST_STATIC_PATHS = new Set([
-    '/workouts/js/config-loader.js',
-    '/js/config-loader.js',
-    '/workouts/css/base.css',
-    '/css/base.css',
-    '/workouts/js/workout-date.js',
-    '/js/workout-date.js',
-    '/workouts/exercises.json',
-    '/exercises.json',
-    '/workouts/training-plan.json',
-    '/training-plan.json',
-    '/workouts/progression-plan.json',
-    '/progression-plan.json',
-    '/workouts/js/coach.js',
-    '/js/coach.js',
-    '/workouts/js/strength.js',
-    '/js/strength.js',
-    '/workouts/js/records.js',
-    '/js/records.js',
-    '/workouts/css/coach.css',
-    '/css/coach.css',
-    '/workouts/css/progression.css',
-    '/css/progression.css',
-    '/workouts/css/coach-modal.css',
-    '/css/coach-modal.css'
-]);
 
 // Install Event - Cache Core Assets
 self.addEventListener('install', (event) => {
     event.waitUntil(
-        caches.open(CACHE_NAME)
-            .then((cache) => {
-                console.log('Opened cache');
-                return Promise.allSettled(
-                    ASSETS_TO_CACHE.map((asset) => cache.add(asset))
-                );
-            })
+        caches.open(CACHE_NAME).then(async cache => {
+            // Activate only once the page and its imported modules are cached together.
+            await cache.addAll(ASSETS_TO_CACHE);
+            await Promise.allSettled(OPTIONAL_FONTS.map(url => cache.add(url)));
+        })
     );
 });
 
@@ -111,7 +79,7 @@ self.addEventListener('fetch', (event) => {
 
     // Versioned configuration must see the deployed copy before comparing dates.
     // Fall back to the last service-worker-cached version when offline.
-    if (APP_SHELL_PATHS.has(url.pathname) || NETWORK_FIRST_STATIC_PATHS.has(url.pathname)) {
+    if (url.origin === self.location.origin && NETWORK_FIRST_PATHS.has(url.pathname)) {
         event.respondWith(
             fetch(event.request)
                 .then((response) => {

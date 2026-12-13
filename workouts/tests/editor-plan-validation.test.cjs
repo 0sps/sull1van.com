@@ -4,19 +4,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../training-plan-editor.html'), 'utf8');
-const appSource = fs.readFileSync(path.join(__dirname, '../app.html'), 'utf8');
+const appSource = fs.readFileSync(path.join(__dirname, '../js/workout-app.js'), 'utf8');
 const clone = value => JSON.parse(JSON.stringify(value));
 const makePlan = () => ({ name: 'My plan', schedule: Array(7).fill('LIFT'), workouts: {
     LIFT: { subtitle: 'Push', exercises: [{ id: 'ex001', sets: 3, reps: '8-12' }] }
 } });
 function loadFunction(context, name, text = source) {
-    const match = text.match(new RegExp(`^        (?:async )?function ${name}\\([^]*?\\n        }`, 'm'));
+    const match = text.match(new RegExp(`^( *)(?:async )?function ${name}\\([^]*?\\n\\1}`, 'm'));
     assert.ok(match, `${name} exists`);
     vm.runInContext(match[0], context);
 }
 function harness() {
     const messages = [];
     const context = vm.createContext({
+        workoutForDay: require('../js/workout-logic.js').workoutForDay,
         DAYS: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], planMode: 'import',
         exercisesData: { ex001: { name: 'Bench' }, ex002: { name: 'Row' } },
         el: { importJsonInput: { value: '' } }, selectedDayIndex: 0,
@@ -117,5 +118,33 @@ test('the visual editor preserves the rolling schedule and validates its length'
     assert.equal(c.validatePlan(rebuilt).valid, true);
     for (const cycleLengthDays of [0, '4', 3, 4.5]) {
         assert.equal(c.validatePlan({ ...rebuilt, cycleLengthDays }).valid, false);
+    }
+});
+
+test('quoted set counts import as numbers and Add Set repairs old string counts', () => {
+    const { context: c } = harness();
+    const plan = makePlan();
+    plan.workouts.LIFT.exercises[0].sets = '3';
+    c.el.importJsonInput.value = JSON.stringify(plan);
+    const { plan: imported } = c.parseImportedTrainingPlan();
+    assert.equal(c.validatePlan(imported).valid, true);
+    assert.equal(imported.workouts.LIFT.exercises[0].sets, 3);
+    loadFunction(c, 'getWorkoutData', appSource);
+    loadFunction(c, 'addSet', appSource);
+    Object.assign(c, { trainingPlanData: plan, currentSetCounts: { a: '3' }, renderExercises() {}, saveWorkoutProgress() {} });
+    assert.equal(c.getWorkoutData(0).exercises[0].sets, 3);
+    c.addSet('a');
+    assert.equal(c.currentSetCounts.a, 4);
+    c.addSet('a');
+    assert.equal(c.currentSetCounts.a, 5);
+});
+
+test('import rejects non-integer, out of range and non-scalar counts', () => {
+    const { context: c } = harness();
+    const plan = makePlan();
+    for (const sets of [true, [3], '0', '3.4', '100', 'three']) {
+        plan.workouts.LIFT.exercises[0].sets = sets;
+        c.el.importJsonInput.value = JSON.stringify(plan);
+        assert.equal(c.validatePlan(c.parseImportedTrainingPlan().plan).valid, false);
     }
 });

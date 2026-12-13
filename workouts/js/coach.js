@@ -369,7 +369,7 @@
             const sessions = getExerciseProgressionSessions(exerciseId, Infinity, repRange, coachConfig.allowZeroWeight);
             const current = sessions[0] || null;
             const usable = sessions.find(session => session.representativeWeightKg !== null) || null;
-            const baselineSession = getBaselineProgressionSession(exerciseId, repRange, coachConfig.allowZeroWeight);
+            const baselineSession = findBaselineSession(sessions, coachConfig.allowZeroWeight);
             const now = parseValidDate(getNow()) || new Date();
             const daysSinceLift = current ? Math.max(0, Math.floor((now - new Date(current.log.date)) / 86400000)) : null;
             const returnAfterDays = Math.max(1, Number(coachConfig.returnAfterDays) || 21);
@@ -429,13 +429,17 @@
             } else if (!lastEvaluation.planComplete) {
                 reason = `At least one working set fell below ${repRange.min} reps or used a lighter weight. Repeat the weight and aim for ${repRange.min}+ reps on every set.`;
             }
-            const bestEstimate = getBestEstimatedMax(sessions, exerciseId);
+            // Session estimates already include the lift's formula and actual reps.
+            const strongest = (best, session) => session.bestEstimate &&
+                (!best || session.bestEstimate.estimatedMaxKg > best.estimatedMaxKg)
+                ? { ...session.bestEstimate, session } : best;
+            const bestEstimate = sessions.reduce(strongest, null);
             const usesEstimatedMax = !!bestEstimate && !coachConfig.allowZeroWeight && repRange.max > 0;
             if (usesEstimatedMax) {
                 // Project the season's strongest set to the upper rep target. Never let a
                 // lighter ramp or back-off set replace the strength reference.
                 targetWeightKg = getEstimatedTargetWeightKg(bestEstimate.estimatedMaxKg, repRange.max, exerciseId);
-                const priorBest = getBestEstimatedMax(sessions.slice(1), exerciseId);
+                const priorBest = sessions.slice(1).reduce(strongest, null);
                 lastEvaluation = evaluateProgressionSets(current.workingSets, {
                     ...evaluationTarget, targetWeightKg, usesEstimatedMax: true,
                     referenceEstimatedMaxKg: priorBest?.estimatedMaxKg ?? bestEstimate.estimatedMaxKg
@@ -455,7 +459,7 @@
             return {
                 exerciseId, repRange, requiredWorkingSets, targetWeightKg,
                 targetWeightDisplay: Number.isFinite(targetWeightKg) ? displayWeight(targetWeightKg) : null,
-                recentSession: current, recentSessions,
+                sessions, recentSession: current, recentSessions,
                 bestEstimate, usesEstimatedMax,
                 referenceEstimatedMaxKg: usesEstimatedMax ? bestEstimate.estimatedMaxKg : null,
                 baselineSession, confidence, action, actionLabel: usesEstimatedMax && action === 'increase' ? 'New strength target' : usesEstimatedMax && action === 'repeat' ? 'Build estimated strength' : labels[action], reason,
@@ -470,7 +474,11 @@
 
         function getBaselineProgressionSession(exerciseId, repRange, allowZeroWeight = getPlan()?.exercises?.[exerciseId]?.targetMode === 'bodyweight') {
             const sessions = getExerciseProgressionSessions(exerciseId, Infinity, repRange, allowZeroWeight);
-            return sessions.slice().reverse().find(session => session.representativeWeightKg !== null &&
+            return findBaselineSession(sessions, allowZeroWeight);
+        }
+
+        function findBaselineSession(sessions, allowZeroWeight = false) {
+            return sessions.findLast(session => session.representativeWeightKg !== null &&
                 session.workingSets.map(normalizeSet).every(set => isValidWorkingSet(set, allowZeroWeight))) || null;
         }
 

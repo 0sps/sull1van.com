@@ -71,7 +71,7 @@ function editorHarness(editor, remote = original, options = {}) {
     const inputValue = '2026-10-04T14:05:09';
     const edited = clone(options.loaded || original);
     const context = vm.createContext({
-        console: { error() {} }, WorkoutDate,
+        console: { error() {} }, WorkoutDate, commitWorkout: require('../js/workout-storage.js').commitWorkout,
         document: { getElementById(id) {
             if (!elements.has(id)) elements.set(id, { value: '', textContent: '', disabled: false, style: { display: 'none' }, reportValidity: () => true });
             return elements.get(id);
@@ -84,7 +84,7 @@ function editorHarness(editor, remote = original, options = {}) {
         updateSyncStatus: status => notifications.push(status),
         showNotification: (title, message) => notifications.push({ title, message }),
         showToast: (message, type) => notifications.push({ message, type }),
-        showLoading() {}, invalidateStatsCache() {}, renderRecentLogs() {}, updateStats() {},
+        showLoading() {}, renderRecentLogs() {}, updateStats() {},
         renderFullHistory() {}, refreshUI() {}, renderLogList() {}, selectLog() {},
         showButtonSuccess: (button, message, duration, afterRestore) => {
             notifications.push({ message });
@@ -110,18 +110,18 @@ function editorHarness(editor, remote = original, options = {}) {
         originalUpdatedAt: edited.updatedAt || ''
     };
     if (editor === 'main') {
-        const html = source('app.html');
+        const html = source('js/workout-app.js');
         vm.runInContext([
-            section(html, '        async function withFirebaseErrorHandling(', '        async function loadFromFirebase('),
-            section(html, '        class StaleWriteError', '        async function saveWorkoutLog('),
-            section(html, '        function upsertRecordHistoryLog(', '        function removeRecordHistoryLog('),
-            section(html, '        async function saveEditedWorkout(', '        function closeEditModal(')
+            section(html, 'async function withFirebaseErrorHandling(', 'async function loadFromFirebase('),
+            section(html, 'async function saveToFirebase(', 'async function saveWorkoutLog('),
+            section(html, 'function upsertRecordHistoryLog(', 'function removeRecordHistoryLog('),
+            section(html, 'async function saveEditedWorkout(', 'function closeEditModal(')
         ].join('\n'), context);
     } else {
         const html = source('data.html');
         vm.runInContext([
             section(html, '        window.updateWorkoutDate =', "        document.getElementById('jsonEditor').addEventListener('input'"),
-            section(html, '        window.saveCurrentLog =', '        function showSaveModal('),
+            section(html, '        window.saveCurrentLog =', 'function showSaveModal('),
             section(html, '        class WorkoutEditorConflictError', '        let pendingAction = null;')
         ].join('\n'), context);
     }
@@ -363,10 +363,10 @@ function setDeletionHarness(loaded, remote = loaded, options = {}) {
         isEmptyWorkout: loaded.exercises.length === 0 };
     c.findSeasonLog = () => c.workoutLogs[0];
     c.renderDeleteSetList = () => {};
-    const html = source('app.html');
+    const html = source('js/workout-app.js');
     vm.runInContext([
-        section(html, '        function removeRecordHistoryLog(', '        function updateSyncStatus('),
-        section(html, '        async function executeDeleteSet(', '        function viewLogDetail(')
+        section(html, 'function removeRecordHistoryLog(', 'function updateSyncStatus('),
+        section(html, 'async function executeDeleteSet(', 'function viewLogDetail(')
     ].join('\n'), c);
     return h;
 }

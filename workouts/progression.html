@@ -1010,21 +1010,8 @@
             return coach.parseRepRange(repSpec);
         }
 
-        function getWorkingSets(sets) {
-            return coach.getWorkingSets(sets);
-        }
-
-        function getCoachConfig(planExercise) {
-            return coach.getCoachConfig(planExercise);
-        }
-
         function calculateEstimatedMaxKg(weightKg, reps, formula = 'epley', exerciseId = null) {
             return coach.calculateEstimatedMaxKg(Number(weightKg), Number(reps), formula, exerciseId);
-        }
-
-        function getBestEstimatedMax(sessions, exerciseId = null) {
-            const best = coach.getBestEstimatedMax(sessions, exerciseId);
-            return best ? { ...best, date: best.date || best.session?.date || best.session?.log?.date } : null;
         }
 
         function getGoalIncreaseKg(planExercise) {
@@ -1033,27 +1020,6 @@
 
         function getWeeklyTargetIncreaseKg(planExercise) {
             return coach.getPlanWeeklyTargetIncreaseKg(planExercise);
-        }
-
-        function getSeasonBaseline(exerciseId, repRange, planExercise) {
-            const baseline = coach.getBaselineProgressionSession(exerciseId, repRange, planExercise?.targetMode === 'bodyweight');
-            return baseline ? {
-                date: baseline.log.date,
-                weightKg: baseline.representativeWeightKg,
-                workingSets: baseline.workingSets
-            } : null;
-        }
-
-        function getSeasonTargetWeightKg(planExercise, date = new Date(), exerciseId = null, repRange = null) {
-            const baselineSession = exerciseId ? getSeasonBaseline(exerciseId, repRange, planExercise) : null;
-            const baseline = baselineSession?.weightKg;
-            if (!Number.isFinite(baseline) || getGoalIncreaseKg(planExercise) <= 0) return null;
-            return coach.getPlannedWeightKgForDate(
-                baseline,
-                date,
-                getWeeklyTargetIncreaseKg(planExercise),
-                getGoalIncreaseKg(planExercise)
-            );
         }
 
         function getPlanStatus(row) {
@@ -1092,11 +1058,10 @@
             return entries;
         }
 
-        function getMostRecentLift(exerciseId) {
-            const allowZero = progressionPlanData.exercises?.[exerciseId]?.targetMode === 'bodyweight';
-            for (const session of coach.getExerciseProgressionSessions(exerciseId, Infinity, null, allowZero)) {
+        function getMostRecentLift(sessions) {
+            for (const session of sessions) {
                 const sets = session.workingSets.filter(set => set.weight !== null && String(set.weight ?? '').trim() !== '' &&
-                    Number.isFinite(Number(set.weight)) && (allowZero ? Number(set.weight) >= 0 : Number(set.weight) > 0) &&
+                    Number.isFinite(Number(set.weight)) && Number(set.weight) > 0 &&
                     Number.isInteger(Number(set.reps)) && Number(set.reps) > 0);
                 const best = sets.reduce((best, set) => {
                     const weight = Number(set.weight);
@@ -1104,39 +1069,26 @@
                     return !best || weight > best.maxWeightKg || (weight === best.maxWeightKg && reps > best.reps)
                         ? { maxWeightKg: weight, reps } : best;
                 }, null);
-                if (best) return { ...best, date: session.log.date, workingSets: session.workingSets };
+                if (best) return { ...best, date: session.log.date };
             }
             return null;
         }
 
-        function getDailyAverages(exerciseId) {
+        function getDailyAverages(sessions) {
             const byDay = new Map();
-            const planExercise = progressionPlanData.exercises?.[exerciseId];
-            const coachConfig = getCoachConfig(planExercise);
-
-            const sessions = coach.getExerciseProgressionSessions(exerciseId, Infinity, null, planExercise?.targetMode === 'bodyweight');
             for (const session of sessions.slice().reverse()) {
-                const log = session.log;
-                const logDate = new Date(log.date);
-                const dayKey = getLocalDateKey(logDate);
-                const exerciseLogs = (log.exercises || []).filter(ex => ex.id === exerciseId);
-                if (exerciseLogs.length === 0) continue;
-
-                for (const exerciseLog of exerciseLogs) {
-                    for (const set of getWorkingSets(exerciseLog.sets)) {
-                        const weight = set.weight === null || String(set.weight ?? '').trim() === '' ? NaN : Number(set.weight);
-                        const reps = Number(set.reps);
-                        if (!Number.isInteger(reps) || reps <= 0 || !Number.isFinite(weight) || weight < 0 || (weight === 0 && planExercise?.targetMode !== 'bodyweight')) continue;
-
-                        const row = byDay.get(dayKey) || { date: dayKey, weightTotal: 0, setCount: 0 };
-                        row.weightTotal += weight;
-                        row.setCount += 1;
-                        const estimatedMaxKg = calculateEstimatedMaxKg(weight, reps, coachConfig.formula, exerciseId);
-                        if (Number.isFinite(estimatedMaxKg)) {
-                            row.bestEstimatedMaxKg = Math.max(row.bestEstimatedMaxKg || 0, estimatedMaxKg);
-                        }
-                        byDay.set(dayKey, row);
-                    }
+                const dayKey = getLocalDateKey(new Date(session.log.date));
+                const row = byDay.get(dayKey) || { date: dayKey, weightTotal: 0, setCount: 0, bestEstimatedMaxKg: 0 };
+                for (const set of session.workingSets) {
+                    const weight = Number(set.weight);
+                    const reps = Number(set.reps);
+                    if (!Number.isInteger(reps) || reps <= 0 || !Number.isFinite(weight) || weight <= 0) continue;
+                    row.weightTotal += weight;
+                    row.setCount++;
+                }
+                if (row.setCount) {
+                    row.bestEstimatedMaxKg = Math.max(row.bestEstimatedMaxKg, session.bestEstimate?.estimatedMaxKg || 0);
+                    byDay.set(dayKey, row);
                 }
             }
 
@@ -1148,19 +1100,25 @@
             }));
         }
 
-        function buildLiftRows() {
+        function buildLiftRows(workoutAdvice) {
+            // Entries start with today's schedule, so the first occurrence of each
+            // scheduled lift uses the same prescription as the coach brief.
+            const today = new Map(workoutAdvice.map(advice => [advice.exerciseId, advice]));
             liftRows = getTrainingPlanEntries().map(entry => {
-                const baselineSession = getSeasonBaseline(entry.id, entry.repRange, entry.planExercise);
-                const baselineKg = baselineSession?.weightKg ?? null;
-                const goalKg = Number.isFinite(baselineKg) && getGoalIncreaseKg(entry.planExercise) > 0 ? baselineKg + getGoalIncreaseKg(entry.planExercise) : null;
-                const recommendation = coach.buildCoachRecommendation(entry.id, entry);
+                const recommendation = today.get(entry.id) || coach.buildCoachRecommendation(entry.id, entry);
+                const coachConfig = recommendation.coachConfig;
+                const sessions = recommendation.sessions;
+                // A coach override can project the same lift to a different rep target.
+                const baselineSession = recommendation.repRange.max === entry.repRange.max
+                    ? recommendation.baselineSession
+                    : coach.getBaselineProgressionSession(entry.id, entry.repRange);
+                const baselineKg = baselineSession?.representativeWeightKg ?? null;
+                const goalIncreaseKg = getGoalIncreaseKg(entry.planExercise);
+                const goalKg = Number.isFinite(baselineKg) && goalIncreaseKg > 0 ? baselineKg + goalIncreaseKg : null;
                 const targetTodayKg = recommendation.targetWeightKg;
-                const latest = getMostRecentLift(entry.id);
-                const coachConfig = getCoachConfig(entry.planExercise);
+                const latest = getMostRecentLift(sessions);
                 const bestEstimate = recommendation.bestEstimate;
-                const baselineEstimate = baselineSession
-                    ? getBestEstimatedMax([{ date: baselineSession.date, sets: baselineSession.workingSets }], entry.id)
-                    : null;
+                const baselineEstimate = baselineSession?.bestEstimate;
                 const goalEstimateKg = calculateEstimatedMaxKg(goalKg, entry.repRange.max || entry.repRange.min || 1, coachConfig.formula, entry.id);
                 const baselineEstimateKg = baselineEstimate?.estimatedMaxKg ?? null;
                 const seasonStrengthGainKg = bestEstimate && Number.isFinite(baselineEstimateKg)
@@ -1184,7 +1142,7 @@
                     seasonStrengthGainPercent,
                     recommendation,
                     confidence: { ...recommendation.confidence, className: recommendation.confidence.className === 'high' ? 'good' : 'warn' },
-                    dailyAverages: getDailyAverages(entry.id)
+                    dailyAverages: getDailyAverages(sessions)
                 };
                 row.status = getPlanStatus(row);
                 return row;
@@ -1210,16 +1168,14 @@
             });
         }
 
-        function renderHero() {
+        function renderHero(snapshot) {
             const start = getProgressionStartDate();
             const now = new Date();
-            const snapshot = getSharedSeasonSnapshot();
             const dayMs = 24 * 60 * 60 * 1000;
             const elapsedDays = Math.max(0, Math.floor((startOfLocalDay(now) - startOfLocalDay(start)) / dayMs));
             const seasonDay = elapsedDays + 1;
             const week = snapshot.week;
-            const seasonRecords = (recordTracker?.getPRTimeline() || []).filter(event => coach.isExerciseEligible(event.exerciseId));
-            const seasonRecordCount = seasonRecords.reduce((sum, event) => sum + event.records.length, 0);
+            const seasonRecordCount = snapshot.timeline.reduce((sum, event) => sum + event.records.length, 0);
             const latestWorkout = snapshot.latestWorkout;
             const activeRecently = snapshot.activeRecently;
             const daysSinceWorkout = snapshot.daysSinceWorkout;
@@ -1260,11 +1216,6 @@
             }).join('');
         }
 
-        function getTodaysAdvice() {
-            const key = trainingPlanData.schedule?.[WorkoutDate.getScheduleDayIndex(trainingPlanData)];
-            return coach.getWorkoutAdvice(trainingPlanData.workouts?.[key]?.exercises || []);
-        }
-
         function renderLiftActions() {
             const groups = [
                 { action: 'increase', label: 'Ready to add weight', icon: 'up' },
@@ -1294,14 +1245,13 @@
             }).join('');
         }
 
-        function renderSummary() {
+        function renderSummary(snapshot) {
             const count = action => liftRows.filter(row => row.recommendation.action === action).length;
             const ready = count('increase');
             const building = count('repeat');
             const reduce = count('reduce');
             const noData = count('baseline') + count('setup');
             const review = liftRows.length - ready - building - reduce;
-            const snapshot = getSharedSeasonSnapshot();
             const latestRecord = snapshot.latestPR;
             const groups = [
                 { label: 'Ready to add weight', count: ready, color: '#a3ead5' },
@@ -1334,13 +1284,12 @@
             document.getElementById('liftProgressPreview').textContent = noData === liftRows.length
                 ? 'Charts appear after your first working sets'
                 : 'See estimated strength and working weight alongside season references';
-            renderCoachBrief({ ready, building, reduce, noData });
+            renderCoachBrief(snapshot, { ready, building, reduce, noData });
         }
 
-        function renderCoachBrief({ ready, building, reduce, noData }) {
-            const advice = getTodaysAdvice();
+        function renderCoachBrief(snapshot, { ready, building, reduce, noData }) {
+            const advice = snapshot.workoutAdvice;
             const focus = advice[0];
-            const snapshot = getSharedSeasonSnapshot();
             const latestWorkout = snapshot.latestWorkout;
             document.getElementById('coachReadout').textContent = `${ready} ready to add weight. ${building} building reps.`;
             document.getElementById('coachReadoutDetail').textContent = `${reduce} suggested lighter steps. ${noData} lifts need a starting session or rep range.`;
@@ -1410,7 +1359,7 @@
                         <td data-label="Lift">
                             <div class="lift-name">${escapeHtml(row.exercise?.name || row.planExercise.name || row.id)}</div>
                             <div class="lift-meta">${escapeHtml(row.dayName)} · ${escapeHtml(row.sets)} sets · ${escapeHtml(row.reps)} reps</div>
-                            <div class="lift-meta">${row.baselineSession ? `Season baseline · ${escapeHtml(formatDate(row.baselineSession.date, DateFormats.SHORT))}` : 'First clean season session sets the baseline'}</div>
+                            <div class="lift-meta">${row.baselineSession ? `Season baseline · ${escapeHtml(formatDate(row.baselineSession.log.date, DateFormats.SHORT))}` : 'First clean season session sets the baseline'}</div>
                         </td>
                         <td data-label="Baseline"><span class="num-strong">${escapeHtml(formatLiftWeight(row.baselineKg))}</span></td>
                         <td data-label="Most Recent">${latest}${strengthMeta}</td>
@@ -1592,8 +1541,11 @@
             const start = getProgressionStartDate();
             const goalDate = getSeasonGoalDate();
             const repForEstimate = row.repRange.max || row.repRange.min || 1;
+            const weeklyIncrease = getWeeklyTargetIncreaseKg(row.planExercise);
+            const goalIncrease = getGoalIncreaseKg(row.planExercise);
             const plannedValueForDate = date => {
-                const plannedLoadKg = getSeasonTargetWeightKg(row.planExercise, date, row.id, row.repRange);
+                if (!Number.isFinite(row.baselineKg) || goalIncrease <= 0) return null;
+                const plannedLoadKg = coach.getPlannedWeightKgForDate(row.baselineKg, date, weeklyIncrease, goalIncrease);
                 if (!Number.isFinite(plannedLoadKg)) return null;
                 if (metric === 'strength') return calculateEstimatedMaxKg(plannedLoadKg, repForEstimate, row.coachConfig.formula, row.id);
                 return plannedLoadKg;
@@ -1747,9 +1699,10 @@
         }
 
         function renderAll() {
-            buildLiftRows();
-            renderHero();
-            renderSummary();
+            const snapshot = getSharedSeasonSnapshot();
+            buildLiftRows(snapshot.workoutAdvice);
+            renderHero(snapshot);
+            renderSummary(snapshot);
             renderLiftTable();
             renderLiftSelect();
             renderSelectedChart();

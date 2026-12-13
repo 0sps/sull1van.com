@@ -194,11 +194,11 @@ function pageContext(page, names, bindings) {
         }
     };
     const sandbox = vm.createContext({ Date: FixedDate, document, elements, lbsToKg, kgToLbs: kg => kg / 0.45359237, displayWeight,
-        trainingPlanData: null,
+        trainingPlanData: null, workoutForDay: require('../js/workout-logic.js').workoutForDay,
         formatWeightLbs: kg => `${displayWeight(kg)} lbs`, DateFormats: { SHORT: {}, LONG: {} }, ...bindings });
     vm.runInContext(fs.readFileSync(path.join(root, 'js/workout-date.js'), 'utf8'), sandbox);
     for (const name of names) {
-        const match = source.match(new RegExp(`^        (?:async )?function ${name}\\([^]*?\\n        }`, 'm'));
+        const match = source.match(new RegExp(`^( *)(?:async )?function ${name}\\([^]*?\\n\\1}`, 'm'));
         assert.ok(match, `${name} exists in ${page}`);
         vm.runInContext(match[0], sandbox);
     }
@@ -239,7 +239,7 @@ test('STATS action dropdowns disappear when no matching recommendations remain',
 test('Coach modal renders weighted evidence, live completion, and escaped exercise names', () => {
     const coach = setup([log('2026-09-28')]);
     const target = recommend(coach);
-    const sandbox = pageContext('app.html', ['showTrainingPlanModal'], {
+    const sandbox = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: target }, getExerciseForUI: () => ({ name: '<script>bad</script>' }),
         escapeHtml: value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
         formatDate: date => new Date(date).toISOString().slice(0, 10), openModal() {},
@@ -262,7 +262,7 @@ test('completed historical milestones show the calculated target without a secon
     const coach = setup([log('2026-09-25', [10, 10, 10], 90), log('2026-09-28', [10, 10, 10], 100)]);
     const target = recommend(coach);
     assert.equal(target.action, 'increase');
-    const sandbox = pageContext('app.html', ['showTrainingPlanModal'], {
+    const sandbox = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: target }, getExerciseForUI: () => ({ name: 'Test lift' }),
         escapeHtml: String, formatDate: String, collectCurrentExerciseWorkingSets: () => [], openModal() {}
     });
@@ -275,7 +275,7 @@ test('completed historical milestones show the calculated target without a secon
 test('Coach modal counts extra qualifying sets and renders them as additional cards', () => {
     const coach = setup([log('2026-09-28', [8, 8], 160)]);
     const target = coach.buildCoachRecommendation('lift', { reps: '8-10', sets: 3 });
-    const sandbox = pageContext('app.html', ['showTrainingPlanModal'], {
+    const sandbox = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: target }, getExerciseForUI: () => ({ name: 'Test lift' }),
         escapeHtml: String, formatDate: String,
         collectCurrentExerciseWorkingSets: () => log('2026-09-29', [10, 10, 10], 160).exercises[0].sets,
@@ -325,7 +325,7 @@ test('weighted strength progression is independent of consecutive growth orderin
 });
 test('Coach modal renders an honest starting state without invented weight or history', () => {
     const coach = setup();
-    const sandbox = pageContext('app.html', ['showTrainingPlanModal'], {
+    const sandbox = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: recommend(coach) },
         getExerciseForUI: () => ({ name: 'Test lift' }), escapeHtml: String,
         formatDate: String, collectCurrentExerciseWorkingSets: () => [], openModal() {}
@@ -352,14 +352,15 @@ test('dashboard uses the real weekly plan and the shared coach for every eligibl
     });
     const sandbox = pageContext('progression.html', [
         'parseDateLocal', 'formatDate', 'getLocalDateKey', 'escapeHtml',
-        'getProgressionStartDate', 'getSeasonGoalDate', 'parseRepRange', 'getWorkingSets', 'getCoachConfig',
-        'calculateEstimatedMaxKg', 'getBestEstimatedMax', 'getGoalIncreaseKg', 'getWeeklyTargetIncreaseKg',
-        'getSeasonBaseline', 'getSeasonTargetWeightKg', 'getPlanStatus', 'getTrainingPlanEntries',
+        'getProgressionStartDate', 'getSeasonGoalDate', 'parseRepRange',
+        'calculateEstimatedMaxKg', 'getGoalIncreaseKg', 'getWeeklyTargetIncreaseKg',
+        'getPlanStatus', 'getTrainingPlanEntries',
         'getMostRecentLift', 'getDailyAverages', 'buildLiftRows', 'formatLiftWeight', 'getLiftName',
-        'getSharedSeasonSnapshot', 'getTodaysAdvice', 'renderSummary', 'renderLiftActions', 'renderCoachBrief', 'renderLiftTable',
+        'getSharedSeasonSnapshot', 'renderSummary', 'renderLiftActions', 'renderCoachBrief', 'renderLiftTable',
         'renderChartStats', 'buildChart', 'progressionIcon'
-    ], { coach, trainingPlanData, progressionPlanData, exercisesData, workoutLogs, liftRows: [], chartMetric: 'load' });
-    sandbox.buildLiftRows();
+    ], { coach, trainingPlanData, progressionPlanData, exercisesData, workoutLogs, liftRows: [] });
+    const snapshot = sandbox.getSharedSeasonSnapshot();
+    sandbox.buildLiftRows(snapshot.workoutAdvice);
     const scheduledIds = Object.values(trainingPlanData.workouts).flatMap(workout => workout.exercises.map(ex => ex.id));
     const eligibleIds = [...new Set(scheduledIds.filter(id => coach.isExerciseEligible(id)))];
     assert.deepEqual(Array.from(sandbox.liftRows, row => row.id).sort(), eligibleIds.sort());
@@ -367,17 +368,26 @@ test('dashboard uses the real weekly plan and the shared coach for every eligibl
     assert.equal(row.dayName, 'LEGS QUADS'); // The next cable crunch session is Wednesday, with 3 total rows.
     assert.equal(row.recommendation.requiredWorkingSets, 2);
     assert.equal(row.recommendation.action, 'incomplete'); // Saturday's one working set cannot earn Wednesday's increase.
-    sandbox.renderSummary();
+    sandbox.renderSummary(snapshot);
     sandbox.renderLiftTable();
     const html = sandbox.elements.get('liftTableBody').innerHTML;
     assert.ok(html.includes('Finish the full session'));
     assert.ok(!/undefined|NaN/.test(html));
     assert.ok(!prohibitedCopy.test(html));
-    const chart = sandbox.buildChart(row);
-    assert.ok(chart.includes('<svg'));
-    assert.ok(!/NaN|Infinity/.test(chart));
-    sandbox.chartMetric = 'strength';
-    assert.ok(!/NaN|Infinity/.test(sandbox.buildChart(row)));
+    const load = sandbox.buildChart(row, 'load');
+    const strength = sandbox.buildChart(row, 'strength');
+    assert.match(load, /aria-label="Selected lift average load over time"/);
+    assert.match(load, /<title>[^<]+: 100 lb<\/title>/);
+    assert.match(strength, /aria-label="Selected lift estimated strength over time"/);
+    assert.ok(strength.includes(': ' + displayWeight(row.bestEstimate.estimatedMaxKg) + ' lb</title>'));
+    assert.notEqual(displayWeight(row.bestEstimate.estimatedMaxKg), 100);
+    for (const svg of [load, strength]) {
+        assert.match(svg, /<svg/);
+        assert.doesNotMatch(svg, /NaN|Infinity|undefined/);
+    }
+    const empty = { ...row, dailyAverages: [] };
+    assert.match(sandbox.buildChart(empty, 'strength'), /No strength estimates/);
+    assert.match(sandbox.buildChart(empty, 'load'), /No working weight/);
     sandbox.renderChartStats(row);
     const statsHtml = sandbox.elements.get('chartStats').innerHTML;
     assert.ok(!/undefined|NaN/.test(statsHtml));
@@ -390,7 +400,7 @@ test('dashboard uses the real weekly plan and the shared coach for every eligibl
 });
 test('scheduled repeat days get coaching guidance instead of a recovery placeholder', () => {
     const coach = setup([log('2026-09-28')]);
-    const sandbox = pageContext('app.html', ['updateStats'], {
+    const sandbox = pageContext('js/workout-app.js', ['updateStats'], {
         coach, activeSeason: { name: 'Test season' }, DateFormats: { SHORT: {} },
         getWorkoutData: () => ({ exercises: [{ exerciseId: 'lift', reps: '6-10', sets: 4 }] }),
         formatDate: String
@@ -405,8 +415,8 @@ test('the rolling plan starts on Push, numbers the selector lifts, and recommend
     const exercisesData = JSON.parse(fs.readFileSync(path.join(root, 'exercises.json')));
     trainingPlanData.lastGeneratedAt = now.toISOString();
     const coach = window.WorkoutCoach.create({ getExerciseData: id => exercisesData[id], lbsToKg, displayWeight });
-    const app = pageContext('app.html', ['setTodaysWorkout', 'switchWorkout', 'getWorkoutData', 'getWorkoutDayNumber'], {
-        trainingPlanData, openModal() {}, updateWorkoutDisplay() {}, escapeHtml: String
+    const app = pageContext('js/workout-app.js', ['setTodaysWorkout', 'switchWorkout', 'getWorkoutData', 'getWorkoutDayNumber'], {
+        trainingPlanData, openModal() {}, updateWorkoutDisplay() {}, escapeHtml: String, getUnscheduledDrafts: () => []
     });
     app.setTodaysWorkout();
     app.switchWorkout();
@@ -417,13 +427,13 @@ test('the rolling plan starts on Push, numbers the selector lifts, and recommend
     assert.match(selector, />REST</);
     assert.doesNotMatch(selector, /Sunday|Monday|Tuesday/);
 
-    const progression = pageContext('progression.html', ['getTodaysAdvice'], { coach, trainingPlanData });
-    const advice = progression.getTodaysAdvice();
+    const progression = pageContext('progression.html', ['getSharedSeasonSnapshot'], { coach, trainingPlanData });
+    const advice = progression.getSharedSeasonSnapshot().workoutAdvice;
     assert.deepEqual(Array.from(advice, lift => lift.exerciseId).sort(), ['ex019', 'ex072', 'ex359']);
     assert.ok(advice.every(lift => lift.requiredWorkingSets === 2));
 });
 test('workout UI files exclude the explicitly prohibited vocabulary', () => {
-    for (const file of ['app.html', 'progression.html', 'js/coach.js']) {
+    for (const file of ['app.html', 'js/workout-app.js', 'js/workout-logic.js', 'progression.html', 'js/coach.js']) {
         assert.ok(!prohibitedCopy.test(fs.readFileSync(path.join(root, file), 'utf8')), file);
     }
 });
@@ -439,16 +449,16 @@ test('Coach opens at its named header without scrolling to a lower control', () 
     const title = { focus: options => focusCalls.push(options) };
     const scrollContainer = { scrollTop: 300 };
     const modal = {
-        classList: { add() {} }, setAttribute() {},
+        classList: { add() {}, contains: () => false }, setAttribute() {},
         querySelector(selector) {
             return selector === '[data-modal-initial-focus]' ? title : selector === '.modal' ? scrollContainer : null;
         }
     };
-    const source = fs.readFileSync(path.join(root, 'app.html'), 'utf8');
-    const match = source.match(/^        function openModal\([^]*?\n        }/m);
+    const source = fs.readFileSync(path.join(root, 'js/workout-app.js'), 'utf8');
+    const match = source.match(/^function openModal\([^]*?\n}/m);
     const sandbox = vm.createContext({
-        document: { activeElement: {}, getElementById: () => modal },
-        lastFocusedBeforeModal: null, FOCUSABLE_SELECTOR: 'button, summary'
+        document: { activeElement: {}, getElementById: () => modal, querySelectorAll: () => [], body: { appendChild() {} } },
+        modalFocus: new WeakMap(), FOCUSABLE_SELECTOR: 'button, summary'
     });
     vm.runInContext(match[0], sandbox);
     sandbox.openModal('trainingPlanModal');
@@ -462,7 +472,7 @@ test('session completion and earned progression have distinct labels and button 
     const target = recommend(coach);
     let liveSets = log('2026-09-29', [8, 8, 8]).exercises[0].sets;
     const toggles = new Map();
-    const sandbox = pageContext('app.html', ['checkExerciseCompletion'], {
+    const sandbox = pageContext('js/workout-app.js', ['checkExerciseCompletion'], {
         coach, activeProgressionTargets: { key: target },
         collectCurrentExerciseWorkingSets: () => liveSets,
         getExerciseForUI: () => ({ name: 'Test lift' })
@@ -485,7 +495,7 @@ test('the workout entry turns green at the minimum prescription independently of
     };
     assert.equal(target.requiredWorkingSets, 4);
     let liveSets = [];
-    const sandbox = pageContext('app.html', ['checkExerciseCompletion'], {
+    const sandbox = pageContext('js/workout-app.js', ['checkExerciseCompletion'], {
         coach, activeProgressionTargets: { key: target },
         collectCurrentExerciseWorkingSets: () => liveSets,
         getExerciseForUI: () => ({ name: 'Test lift' })
@@ -541,7 +551,7 @@ test('rep-range setup offers a real editor path and omits invented completion ta
     const target = coach.buildCoachRecommendation('lift', { reps: 'AMRAP', sets: 4 });
     assert.equal(target.confidence.label, 'Setup needed');
     assert.ok(!target.confidence.detail.includes('do not contain all required working sets'));
-    const sandbox = pageContext('app.html', ['showTrainingPlanModal'], {
+    const sandbox = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: target }, getExerciseForUI: () => ({ name: 'Test lift' }),
         escapeHtml: String, formatDate: String, collectCurrentExerciseWorkingSets: () => [], openModal() {}
     });
@@ -699,7 +709,7 @@ test('incomplete attempts and long breaks retain the season strength reference',
 test('strength coach modal shows estimated progression and recalculates the next weight', () => {
     const coach = strengthCoach([rampLog()]);
     const target = recommend(coach);
-    const sandbox = pageContext('app.html', ['showTrainingPlanModal'], {
+    const sandbox = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: target }, getExerciseForUI: () => ({ name: 'Pulldown' }),
         escapeHtml: String, formatDate: String, openModal() {},
         collectCurrentExerciseWorkingSets: () => rampLog('2026-09-29', [145, 160, 180], [8, 8, 8]).exercises[0].sets
@@ -724,7 +734,7 @@ test('saved strength progression shows its calculated next weight in both pages'
     const coach = strengthCoach([rampLog('2026-09-25'), rampLog('2026-09-28', [145, 160, 180], [8, 8, 8])]);
     const target = recommend(coach);
     assert.equal(target.lastEvaluation.strengthProgressEarned, true);
-    const modal = pageContext('app.html', ['showTrainingPlanModal'], {
+    const modal = pageContext('js/workout-app.js', ['showTrainingPlanModal'], {
         coach, activeProgressionTargets: { key: target }, getExerciseForUI: () => ({ name: 'Pulldown' }),
         escapeHtml: String, formatDate: String, openModal() {}, collectCurrentExerciseWorkingSets: () => []
     });
