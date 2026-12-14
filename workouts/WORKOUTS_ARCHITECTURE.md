@@ -15,15 +15,15 @@ flowchart LR
         Body["body.html<br/>body metrics + PFRA scoring"]
         Data["data.html<br/>workout log explorer/editor/export"]
         Editor["training-plan-editor.html<br/>training plan editor"]
-        Migration["migrate-workouts-to-user.html<br/>legacy workout migration"]
         Coach["js/coach.js<br/>progression recommendation engine"]
-        Seeds["exercises.json<br/>training-plan.json<br/>progression-plan.json"]
+        Catalog["js/config.js<br/>shared catalog loader"]
+        Seeds["training-plan.json<br/>progression-plan.json"]
         PWA["manifest.json<br/>service-worker.js<br/>icons/images"]
     end
 
     subgraph Browser["Browser runtime"]
         SW["Service Worker<br/>cache seans-log-v38-catalog-REVISION"]
-        LS["localStorage<br/>config cache + in-progress workout"]
+        LS["localStorage<br/>catalog + config cache + workout drafts"]
         Charts["Chart.js<br/>body metrics charts"]
     end
 
@@ -38,28 +38,37 @@ flowchart LR
         BodyRules["body-firestore.rules"]
     end
 
+    Source["workouts/exercises.json"] --> Publish["Netlify production build<br/>_scripts/publish-exercises.mjs"]
+    Publish -->|atomic commit| Shared["exercises/metadata + exercises/catalog"]
+    Publish -->|stamp revision| Fallback["Deployed exercises.json"]
+    Fallback -->|precache| SW
+    SW -->|offline fallback| Catalog
+    App --> Catalog
+    Progression --> Catalog
+    Data --> Catalog
+    Editor --> Catalog
+    Catalog <--> LS
+    Catalog -->|read| Shared
+    Rules -. enforce client access .-> Shared
     User --> Login
     Login --> Auth
     Auth --> App
     App --> Coach
     App --> Seeds
     Progression --> Seeds
-    Data --> Seeds
     Editor --> Seeds
     App <--> LS
     Progression <--> LS
     Data <--> LS
     Editor <--> LS
     Body --> Charts
-    Static --> SW
-    SW --> Browser
+    PWA --> SW
     App <--> Firestore
     Progression <--> Firestore
     Data <--> Firestore
     Editor <--> Firestore
     Body <--> BodyStore
     BodyRules -. enforce .-> BodyStore
-    Migration --> Firestore
     Rules -. enforce .-> Firestore
 ```
 
@@ -73,7 +82,6 @@ flowchart LR
 | `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts` |
 | `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises/metadata`, `exercises/catalog`, `users/{email}/config/trainingPlan`, local config cache |
 | `body.html` | Body measurements dashboard, Chart.js visualization, and USAF/PFRA-style scoring tools. | Top-level `bodyMeasurements` collection filtered by `userId` |
-| `migrate-workouts-to-user.html` | One-off migration utility from legacy top-level `workouts` collection to per-user `users/{email}/workouts`. | top-level `workouts`, `users/{email}/workouts`, `users/{email}` |
 | `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v38-catalog-REVISION` |
 | `js/strength.js` | Shared formula classifier and estimated 1RM calculator. Treats `NONE` as rep-only, uses Epley for blank formulas, and uses the actual rep count in estimate calculations. | Exercise metadata and working sets supplied by page callers; no direct Firestore calls |
 | `js/config-loader.js` | Shared app/progression config loader with injected Firebase and cache helpers. Preserves the app's force-refresh/readiness checks and each page's bundled-seed fallback policy. The training-plan editor retains its separate server-confirmed writable/read-only policy. | User configs and bundled JSON; page-owned cache helpers |
@@ -98,7 +106,6 @@ Start in `js/workout-app.js` for UI events. To trace a save, follow `completeWor
 erDiagram
     USERS ||--o{ USER_WORKOUTS : owns
     USERS ||--o{ USER_CONFIG : owns
-    LEGACY_WORKOUTS ||--o{ USER_WORKOUTS : migrated_to
     AUTH_USER ||--o{ BODY_MEASUREMENTS : writes
 
     USERS {
@@ -106,8 +113,6 @@ erDiagram
         string displayName
         string photoURL
         string lastLoginAt
-        string migratedFrom
-        string migratedAt
     }
 
     USER_WORKOUTS {
@@ -115,7 +120,7 @@ erDiagram
         string date
         string workoutName
         int revision
-        object exercises
+        array exercises
         string updatedAt
     }
 
@@ -137,9 +142,19 @@ erDiagram
         string updatedAt
     }
 
-    LEGACY_WORKOUTS {
-        string workoutId
-        object payload
+    EXERCISE_METADATA ||--|| EXERCISE_CATALOG : versions
+    EXERCISE_METADATA {
+        int schemaVersion
+        int revision
+        string hash
+        int exerciseCount
+        timestamp updatedAt
+        string sourceCommit
+    }
+    EXERCISE_CATALOG {
+        int schemaVersion
+        int revision
+        map exercises
     }
 ```
 
@@ -153,14 +168,14 @@ users/{email}/config/progressionPlan
 users/{email}/config/activeSeason
 ```
 
-Additional collections:
+Shared paths in the workout project
 
 ```text
-workouts/{workoutId}
-bodyMeasurements/{timestampId}
+exercises/metadata
+exercises/catalog
 ```
 
-The migration tool reads legacy records from `workouts/{workoutId}`. The Body page queries `bodyMeasurements/{timestampId}` by `userId` in its own project.
+The Body page queries `bodyMeasurements/{timestampId}` by `userId` in the separate body project.
 
 Workout `date` is a UTC ISO 8601 string containing the year, month, day, hours, minutes, seconds, and milliseconds (for example, `2026-10-06T19:05:09.678Z`). New workouts use the time they are saved. Both the main workout edit modal and Data Explorer provide local date/time controls with seconds, using `js/workout-date.js` to convert back to UTC and preserve existing milliseconds. Date edits retain the document ID and use the existing revision-checked save transactions; `updatedAt` records when the edit was saved. Recent logs are reordered after date edits, and main-app season history excludes workouts moved before the season start.
 
@@ -192,39 +207,29 @@ sequenceDiagram
     participant JSON as bundled config JSON
     participant FS as Firestore
 
-    alt exercises requested
-        Page->>LS: read verified catalog
-        Page->>FS: read exercises/metadata
-        alt missing or changed
-            Page->>FS: read exercises/catalog
-            Page->>LS: persist verified revision
-        else offline
-            Page->>JSON: check installed fallback revision
+    Page->>LS: Read and verify the saved catalog
+    alt online
+        Page->>FS: Read exercises/metadata
+        opt Cache missing, older or different hash at the same revision
+            Page->>FS: Read exercises/catalog
+            Page->>LS: Save after revision, count and hash checks
         end
-    else user config requested
-        Page->>LS: read seans-log:user-config:{email}:{configId}:v1
-        alt fresh user-config cache exists
-            LS-->>Page: cached config
-        else no fresh cache
-            Page->>FS: get users/{email}/config/{configId}
-            alt Firestore config exists
-                FS-->>Page: user config
-                Page->>LS: cache config with cachedAt
-            else first load for this user/config
-                Page->>JSON: fetch seed JSON
-                JSON-->>Page: seed config
-                Page->>FS: set users/{email}/config/{configId}
-                Page->>LS: cache seed as user config
-            else Firestore unavailable
-                alt stale local cache exists
-                    LS-->>Page: stale config fallback
-                else
-                    Page->>JSON: emergency bundled fallback
-                end
-            end
-        end
+    else offline or Firestore unavailable
+        Page->>JSON: Check service worker fallback
+        Note over Page,JSON: Prefer the newer valid copy
     end
+    Note over Page,FS: Training and progression plans follow a separate policy
+    Page->>JSON: Load bundled plan and version
+    Page->>FS: Compare versions inside a transaction
+    alt Server version equal or newer
+        FS-->>Page: Use server plan
+    else Server plan missing, invalid or older
+        Page->>FS: Write bundled plan
+    end
+    Page->>LS: Cache confirmed plan
 ```
+
+The diagram shows successful plan refreshes. If Firestore is unavailable, the logger and progression dashboard use a cached plan at least as recent as the bundled version, otherwise the bundled plan. The editor opens its cache read-only. The logger can reuse a valid active season for seven days. The dashboard checks Firestore on load.
 
 Configuration files:
 
@@ -288,7 +293,6 @@ workouts/
 ├── body.html                        # body metrics and PFRA scoring
 ├── data.html                        # workout data explorer/editor/export
 ├── training-plan-editor.html        # training plan editor
-├── migrate-workouts-to-user.html    # legacy migration helper
 ├── css/workout.css                  # workout logger styles
 ├── js/
 │   ├── workout-app.js               # logger entry, page state and events
@@ -300,6 +304,7 @@ workouts/
 │   ├── strength.js                  # safe lift-specific estimated-1RM formulas
 │   ├── coach.js                     # progression recommendation engine
 │   └── records.js                   # shared active-season PR calculations
+├── _scripts/publish-exercises.mjs   # production catalog publisher
 ├── exercises.json                   # catalog publication source
 ├── training-plan.json               # bundled training plan
 ├── progression-plan.json            # seed progression targets
@@ -319,16 +324,16 @@ workouts/
 
 | Dependency | Used by | Purpose |
 | --- | --- | --- |
-| Firebase JS SDK `11.2.0` | HTML pages with auth/data | Auth, Firestore reads/writes, migration |
+| Firebase JS SDK `11.2.0` | HTML pages with auth/data | Auth, Firestore reads/writes |
 | Google Fonts | UI pages | Bebas Neue, Space Mono, Outfit |
 | Chart.js `4.4.7` | `body.html` | Body measurement charts |
 | Browser Cache Storage | `service-worker.js` | PWA app-shell cache |
-| Browser localStorage | app/config pages | User config cache and in-progress workout drafts |
+| Browser localStorage | app/config pages | Verified exercise catalog, user config cache and in-progress workout drafts |
 
 ## Operational Notes
 
-- Serve the site over HTTP or HTTPS. The logger uses relative module imports without a build step.
+- Use HTTPS or localhost for the service worker and Web Crypto integrity checks. The browser loads JavaScript modules directly. Netlify runs the publisher after Jekyll on production builds.
+- The shared catalog cache key is `seans-log:workout-c7be0:exercises:v1`. A newer saved revision propagates to other open tabs through storage events.
 - User configuration cache keys follow `seans-log:user-config:{email}:{configId}:v1`.
 - Local drafts use `workoutProgress_{email}`. The workout name, rotation mode, occurrence and exercise IDs distinguish workouts. The saved snapshot keeps an unfinished workout accessible from Switch Day after a plan change.
 - The training plan editor writes only `users/{email}/config/trainingPlan`.
-- The migration page copies legacy workouts into `users/{email}/workouts` in batches and annotates `users/{email}` with migration metadata.
