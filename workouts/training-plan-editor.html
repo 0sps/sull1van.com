@@ -748,7 +748,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, doc, setDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
+        import { getFirestore, getDocFromServer, doc, setDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
@@ -762,6 +762,7 @@
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
+        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
         const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         const TRAINING_PLAN_DEBUG_TIMESTAMP_KEY = 'lastGeneratedAt';
         const OWNER_EMAIL = 'sspsful@gmail.com';
@@ -838,7 +839,6 @@
         }
 
         // The editor writes the user-owned trainingPlan at this config path.
-        // The exercise catalog is loaded directly from exercises.json.
         function getUserConfigDocRef(configId) {
             return doc(db, 'users', getUserEmailKey(currentUser), 'config', configId);
         }
@@ -1193,14 +1193,20 @@
             renderValidation();
         }
 
+        window.addEventListener('exercises-updated', ({ detail }) => {
+            exercisesData = detail;
+            exerciseRows = normalizeExerciseRows(detail);
+            if (originalTrainingPlan) renderLibrary();
+        });
+
         async function loadExercisesForValidation() {
-            const catalog = await window.WorkoutConfig.loadExercises('exercises.json');
+            const catalog = await window.WorkoutConfig.loadExercises({ waitForRefresh: true });
             const exerciseCount = Object.entries(catalog || {})
                 .filter(([id, exercise]) => isExerciseEntry(id, exercise))
                 .length;
 
             if (!exerciseCount) {
-                throw new Error('exercises.json does not contain any valid exercise IDs.');
+                throw new Error('The exercise library does not contain any valid exercise IDs.');
             }
 
             exercisesData = catalog;
@@ -1235,7 +1241,7 @@
             } catch (error) {
                 latestValidation = {
                     valid: false,
-                    errors: [error.message || 'Could not validate exercise IDs against exercises.json.']
+                    errors: [error.message || 'Could not validate IDs against the exercise library.']
                 };
             } finally {
                 hasValidationResult = true;
@@ -1463,7 +1469,7 @@
                     if (id && exerciseIds.has(id)) errors.push(`${label} repeats exercise id "${id}" in the same workout.`);
                     if (id && (typeof exercise.id !== 'string' || exercise.id !== id)) errors.push(`${label} needs an exercise id without surrounding whitespace.`);
                     if (id) exerciseIds.add(id);
-                    if (id && !isExerciseCatalogEntry(id, exerciseCatalog)) errors.push(`${label} uses exercise id "${id}", which does not exist in exercises.json.`);
+                    if (id && !isExerciseCatalogEntry(id, exerciseCatalog)) errors.push(`${label} uses exercise id "${id}", which does not exist in the exercise library.`);
                     if (!Number.isInteger(sets) || sets <= 0) errors.push(`${label} needs positive integer sets.`);
                     if (Number.isInteger(sets) && sets > 99) errors.push(`${label} sets is too high (max 99).`);
                     if (!reps) errors.push(`${label} needs a reps value.`);
@@ -1593,7 +1599,7 @@
             } catch (error) {
                 latestValidation = {
                     valid: false,
-                    errors: [error.message || 'Could not validate exercise IDs against exercises.json.']
+                    errors: [error.message || 'Could not validate IDs against the exercise library.']
                 };
             } finally {
                 el.submitBtn.textContent = 'Submit Training Plan';
@@ -1628,7 +1634,7 @@
             } catch (error) {
                 validation = {
                     valid: false,
-                    errors: [error.message || 'Could not validate exercise IDs against exercises.json.']
+                    errors: [error.message || 'Could not validate IDs against the exercise library.']
                 };
             }
 
@@ -1799,12 +1805,11 @@
             });
 
             try {
-                const [loadedExercises, trainingPlanResult] = await Promise.all([
-                    window.WorkoutConfig.loadExercises('exercises.json'),
+                const [, trainingPlanResult] = await Promise.all([
+                    window.WorkoutConfig.loadExercises().then(catalog => { exercisesData = catalog; }),
                     loadUserConfig('trainingPlan', 'training-plan.json')
                 ]);
 
-                exercisesData = loadedExercises || {};
                 exerciseRows = normalizeExerciseRows(exercisesData);
                 originalTrainingPlan = trainingPlanResult.data || {};
                 loadedPlanRevision = Number.isInteger(originalTrainingPlan.revision) ? originalTrainingPlan.revision : null;

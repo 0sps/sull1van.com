@@ -410,12 +410,21 @@ async function forceOverwriteFirebaseWithBundledConfig(configId, button = null) 
     }
 }
 
+window.addEventListener('exercises-updated', ({ detail }) => {
+    exercisesData = detail;
+    if (document.getElementById('loadingOverlay').style.display !== 'none') return;
+    renderLibrary();
+    renderPlanView();
+    // Preserve focus and partially typed values during a foreground refresh.
+    if (!document.activeElement?.matches('input, textarea')) refreshUI();
+});
+
 async function loadExerciseData() {
     try {
-        exercisesData = await window.WorkoutConfig.loadExercises('exercises.json');
+        exercisesData = await window.WorkoutConfig.loadExercises();
         return true;
     } catch (error) {
-        console.error('Failed to load exercises.json:', error);
+        console.error('Failed to load exercise library:', error);
         return false;
     }
 }

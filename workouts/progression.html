@@ -766,7 +766,7 @@
                             <tbody id="liftTableBody"></tbody>
                         </table>
                     </div>
-                    <p class="mini-note" id="strengthFormulaFootnote" hidden>** Not lift-validated. Uses the general Epley estimate until exercises.json provides a formula for that lift.</p>
+                    <p class="mini-note" id="strengthFormulaFootnote" hidden>** Not lift-validated. Uses the general Epley estimate until the exercise library provides a formula for that lift.</p>
                 </div>
             </section>
 
@@ -776,7 +776,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, collection, doc, getDoc, getDocs, setDoc, query, where, orderBy, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
+        import { getFirestore, getDocFromServer, collection, doc, getDoc, getDocs, setDoc, query, where, orderBy, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
@@ -790,6 +790,7 @@
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
+        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
         const OWNER_EMAIL = 'sspsful@gmail.com';
 
         function getUserEmailKey(user) {
@@ -822,7 +823,7 @@
             return collection(db, 'users', getUserEmailKey(window.currentUser), 'workouts');
         };
         // Shared user config docs used by the main app and editor. The exercise
-        // catalog is application-owned and loaded directly from exercises.json.
+        // catalog has a separate global Firestore collection.
         window.getUserConfigDocRef = function (configId) {
             return doc(db, 'users', getUserEmailKey(window.currentUser), 'config', configId);
         };
@@ -1708,11 +1709,16 @@
             renderSelectedChart();
         }
 
+        window.addEventListener('exercises-updated', ({ detail }) => {
+            exercisesData = detail;
+            if (document.getElementById('loadingOverlay').style.display === 'none') renderAll();
+        });
+
         async function init() {
             initStarted = true;
             try {
-                [exercisesData, trainingPlanData, progressionPlanData, activeSeason] = await Promise.all([
-                    window.WorkoutConfig.loadExercises('exercises.json'),
+                [, trainingPlanData, progressionPlanData, activeSeason] = await Promise.all([
+                    window.WorkoutConfig.loadExercises().then(catalog => { exercisesData = catalog; }),
                     loadUserConfig('trainingPlan', 'training-plan.json'),
                     loadUserConfig('progressionPlan', 'progression-plan.json'),
                     loadActiveSeason()

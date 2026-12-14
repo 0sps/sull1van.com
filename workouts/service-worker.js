@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'seans-log-';
-const CACHE_NAME = 'seans-log-v37';
+const CACHE_NAME = 'seans-log-v38-source';
 // Keep the service worker focused on the app shell and static configuration.
 const NETWORK_FIRST_ASSETS = [
     './index.html',
@@ -22,7 +22,6 @@ const NETWORK_FIRST_ASSETS = [
     './css/progression.css',
     './css/coach-modal.css',
     './js/records.js',
-    './exercises.json',
     './training-plan.json',
     './progression-plan.json',
     './manifest.json'
@@ -31,9 +30,13 @@ const NETWORK_FIRST_ASSETS = [
 const NETWORK_FIRST_PATHS = new Set(NETWORK_FIRST_ASSETS.map(asset => new URL(asset, self.location.href).pathname));
 const ASSETS_TO_CACHE = [
     ...NETWORK_FIRST_ASSETS,
+    './exercises.json', // stamped with the published revision during the production build
     './apple-touch-icon.png'
 ];
-const OPTIONAL_FONTS = [
+const OPTIONAL_ASSETS = [
+    'https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js',
+    'https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js',
+    'https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js',
     'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&display=swap',
     'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap'
 ];
@@ -44,7 +47,7 @@ self.addEventListener('install', (event) => {
         caches.open(CACHE_NAME).then(async cache => {
             // Activate only once the page and its imported modules are cached together.
             await cache.addAll(ASSETS_TO_CACHE);
-            await Promise.allSettled(OPTIONAL_FONTS.map(url => cache.add(url)));
+            await Promise.allSettled(OPTIONAL_ASSETS.map(url => cache.add(url)));
         })
     );
 });

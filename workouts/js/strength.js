@@ -245,7 +245,7 @@
         return Number.isFinite(weight) && weight > 0 ? weight : null;
     }
 
-    window.WorkoutStrength = Object.freeze({
+    const api = Object.freeze({
         FALLBACK_FORMULA,
         evaluateFormula,
         getCalculationReps,
@@ -255,4 +255,6 @@
         getBestEstimatedOneRepMax,
         calculateWeightForEstimatedMax
     });
-})(window);
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    else window.WorkoutStrength = api;
+})(typeof window !== 'undefined' ? window : globalThis);

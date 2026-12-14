@@ -1,6 +1,6 @@
 # Sean's Log Workouts Architecture
 
-The workout site runs in the browser from static HTML, CSS, JavaScript and JSON. Firebase Auth handles sign-in. Firestore stores completed workouts and user configuration. The browser stores unfinished workouts locally.
+The workout site runs in the browser from static HTML, CSS, JavaScript and JSON. Firebase Auth handles sign-in. Firestore stores the shared exercise catalog, completed workouts and user configuration. The browser stores unfinished workouts locally.
 
 ## High-Level System
 
@@ -22,7 +22,7 @@ flowchart LR
     end
 
     subgraph Browser["Browser runtime"]
-        SW["Service Worker<br/>cache seans-log-v37"]
+        SW["Service Worker<br/>cache seans-log-v38-catalog-REVISION"]
         LS["localStorage<br/>config cache + in-progress workout"]
         Charts["Chart.js<br/>body metrics charts"]
     end
@@ -68,13 +68,13 @@ flowchart LR
 | File | Role | Main data touched |
 | --- | --- | --- |
 | `index.html` | Login screen and redirect gate. Uses Google sign-in and only redirects to approved local pages. | Firebase Auth only |
-| `app.html` | Logger markup, Firebase sign-in and service worker registration. The entry module is `js/workout-app.js`. | `exercises.json`, `users/{email}`, `users/{email}/workouts`, `users/{email}/config/*`, `workoutProgress_{email}` |
-| `progression.html` | Active-season progression dashboard. Queries only workouts on or after `activeSeason.startDate`, derives each lift's baseline from its first season performance, and shows season PRs, rolling seven-day activity, relative targets, and strength/load charts. | `exercises.json`, `users/{email}/workouts`, `trainingPlan`, `progressionPlan`, `activeSeason`, local config cache |
-| `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises.json`, `users/{email}/workouts` |
-| `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises.json`, `users/{email}/config/trainingPlan`, local config cache |
+| `app.html` | Logger markup, Firebase sign-in and service worker registration. The entry module is `js/workout-app.js`. | `exercises/metadata`, `exercises/catalog`, `users/{email}`, `users/{email}/workouts`, `users/{email}/config/*`, `workoutProgress_{email}` |
+| `progression.html` | Active-season progression dashboard. Queries only workouts on or after `activeSeason.startDate`, derives each lift's baseline from its first season performance, and shows season PRs, rolling seven-day activity, relative targets, and strength/load charts. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts`, `trainingPlan`, `progressionPlan`, `activeSeason`, local config cache |
+| `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts` |
+| `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises/metadata`, `exercises/catalog`, `users/{email}/config/trainingPlan`, local config cache |
 | `body.html` | Body measurements dashboard, Chart.js visualization, and USAF/PFRA-style scoring tools. | Top-level `bodyMeasurements` collection filtered by `userId` |
 | `migrate-workouts-to-user.html` | One-off migration utility from legacy top-level `workouts` collection to per-user `users/{email}/workouts`. | top-level `workouts`, `users/{email}/workouts`, `users/{email}` |
-| `service-worker.js` | Network-first for pages, scripts, styles, JSON and the manifest. Cache-first for fonts and the app icon. | Cache Storage `seans-log-v37` |
+| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v38-catalog-REVISION` |
 | `js/strength.js` | Shared formula classifier and estimated 1RM calculator. Treats `NONE` as rep-only, uses Epley for blank formulas, and uses the actual rep count in estimate calculations. | Exercise metadata and working sets supplied by page callers; no direct Firestore calls |
 | `js/config-loader.js` | Shared app/progression config loader with injected Firebase and cache helpers. Preserves the app's force-refresh/readiness checks and each page's bundled-seed fallback policy. The training-plan editor retains its separate server-confirmed writable/read-only policy. | User configs and bundled JSON; page-owned cache helpers |
 | `css/base.css` | Shared identical declarations for the logger, progression dashboard, and training-plan editor. Page scopes use zero specificity, and local styles retain their overrides. | No user data |
@@ -164,9 +164,22 @@ The migration tool reads legacy records from `workouts/{workoutId}`. The Body pa
 
 Workout `date` is a UTC ISO 8601 string containing the year, month, day, hours, minutes, seconds, and milliseconds (for example, `2026-10-06T19:05:09.678Z`). New workouts use the time they are saved. Both the main workout edit modal and Data Explorer provide local date/time controls with seconds, using `js/workout-date.js` to convert back to UTC and preserve existing milliseconds. Date edits retain the document ID and use the existing revision-checked save transactions; `updatedAt` records when the edit was saved. Recent logs are reordered after date edits, and main-app season history excludes workouts moved before the season start.
 
+## Exercise catalog publication
+
+Edit `workouts/exercises.json` and run `node _scripts/publish-exercises.mjs --check` from the workouts directory to validate it locally. Keep exercise IDs stable. The SHA-256 input is compact JSON with recursively sorted keys, excluding the legacy `lastUpdatedDate`.
+
+The production command in the site’s `netlify.toml` runs the Node publisher after Jekyll. It uses the production Builds secret `FIREBASE_SERVICE_ACCOUNT_JSON` and the Firestore REST API. A new hash increments the revision and writes both documents in one atomic commit conditional on the previous metadata version. Unchanged content reuses the revision. The publisher requires the previous publishing commit in the main branch history and rejects a lower exercise count. Restore an earlier catalog with a new commit, preserving IDs. A publication failure fails the production build. If website deployment fails after publication, retry the deployment with the same commit.
+
+| Shared Firestore path | Fields |
+| --- | --- |
+| `exercises/metadata` | schemaVersion, revision, hash, exerciseCount, updatedAt (server timestamp), sourceCommit |
+| `exercises/catalog` | schemaVersion, revision, exercises (map keyed by ID) |
+
+The publisher stamps only the generated `_site/workouts/exercises.json` fallback and service worker cache name. The source file stays compatible with existing tooling. Preview and branch builds skip publication. The iPhone app stores a validated snapshot in Application Support and requires a signed-in connection on first use or after cache loss.
+
 ## Config Loading Flow
 
-`exercises.json` is the sole source of truth for the global exercise catalog. Every page loads it through `js/config.js`. The service worker checks the network first for the exercise catalog and versioned plan JSON files, then falls back to its cached copy when offline. Exercise data is never read from or written to Firestore.
+All four workout pages use `js/config.js`. They display the verified local catalog, check server metadata on load, foreground and reconnect, and download the shared catalog when needed. After an offline start or unavailable connection, the service worker’s copy can supply a missing or older cache. Permission failures never select the bundled copy. Exercise caching and workout submission are independent. Completing workouts still requires a connection.
 
 User-owned configuration, such as `trainingPlan`, remains in Firestore with a local cache and bundled seed fallback.
 Automatic Training Plan sync compares `lastGeneratedAt` in `training-plan.json` with the same field in Firestore inside a transaction. Firestore wins when its timestamp is equal or newer. A newer bundled plan increments `revision`, refreshes `updatedAt`, overwrites Firestore, and refreshes the local config cache. The Training Plan editor performs the same comparison before enabling edits, and editor saves update Firestore's `lastGeneratedAt`.
@@ -177,11 +190,17 @@ sequenceDiagram
     participant Page as app/progression/data/editor page
     participant LS as localStorage
     participant JSON as bundled config JSON
-    participant FS as Firestore user config
+    participant FS as Firestore
 
     alt exercises requested
-        Page->>JSON: load exercises.json through js/config.js
-        JSON-->>Page: canonical exercise catalog
+        Page->>LS: read verified catalog
+        Page->>FS: read exercises/metadata
+        alt missing or changed
+            Page->>FS: read exercises/catalog
+            Page->>LS: persist verified revision
+        else offline
+            Page->>JSON: check installed fallback revision
+        end
     else user config requested
         Page->>LS: read seans-log:user-config:{email}:{configId}:v1
         alt fresh user-config cache exists
@@ -211,7 +230,7 @@ Configuration files:
 
 | File | Purpose |
 | --- | --- |
-| `exercises.json` | Canonical exercise catalog keyed by exercise ids like `ex001`. Optional `1repmaxformula` expressions use `w` for weight and `r` for reps. Includes `lastUpdatedDate`; never synced to Firestore. |
+| `exercises.json` | Catalog source keyed by exercise IDs like `ex001`. Optional `1repmaxformula` expressions use `w` for weight and `r` for reps. Netlify publishes this catalog to Firestore. |
 | `training-plan.json` | Schedule and workout definitions. With `cycleLengthDays`, `schedule` lists the days in the rotation, including rest. The local date of `lastGeneratedAt` is Day 1. Plans without `cycleLengthDays` map Sunday through Saturday. `lastGeneratedAt` also determines which plan is newer during automatic sync. |
 | `progression-plan.json` | Progression block metadata, target weights, baseline policy, and recommendation defaults. |
 
@@ -246,14 +265,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v37"]
+    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v38-catalog-REVISION"]
     Activate["service-worker activate"] --> Cleanup["Remove older seans-log caches"]
     Fetch["fetch event"] --> Shell{"network-first asset?"}
     Shell -->|yes| NetworkFirst["Network first; update cache; fallback to cache"]
     Shell -->|no| CacheFirst["Cache first; fallback to network"]
 ```
 
-`NETWORK_FIRST_ASSETS` lists pages, scripts, styles, the catalog, bundled plans and the manifest. Their URLs resolve relative to the worker at the site root or under `/workouts/`. The icon and fonts also enter the install cache. The manifest references the single 512 × 512 icon. The old `maskable-icon.png` URL remains available for compatibility.
+`NETWORK_FIRST_ASSETS` lists pages, scripts, styles, bundled plans and the manifest. Their URLs resolve relative to the worker at the site root or under `/workouts/`. Installation caches the catalog fallback and icon, plus fonts and Firebase modules when available. The manifest references the single 512 × 512 icon. The old `maskable-icon.png` URL remains available for compatibility.
 
 ## Local Firestore rules
 
@@ -277,11 +296,11 @@ workouts/
 │   ├── workout-storage.js           # drafts, configuration cache and transactions
 │   ├── workout-date.js              # dates and schedule rotation
 │   ├── config-loader.js             # shared configuration loading
-│   ├── config.js                    # shared static exercise loader
+│   ├── config.js                    # shared Firestore exercise loader
 │   ├── strength.js                  # safe lift-specific estimated-1RM formulas
 │   ├── coach.js                     # progression recommendation engine
 │   └── records.js                   # shared active-season PR calculations
-├── exercises.json                   # canonical exercise catalog
+├── exercises.json                   # catalog publication source
 ├── training-plan.json               # bundled training plan
 ├── progression-plan.json            # seed progression targets
 ├── service-worker.js                # PWA cache logic

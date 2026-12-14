@@ -1026,7 +1026,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, limit, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
+        import { getFirestore, getDocFromServer, collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, limit, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
 
         // CONFIGURATION
         const firebaseConfig = {
@@ -1042,6 +1042,7 @@
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
+        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
 
         // GLOBAL REFERENCES
         let currentLogs = [];
@@ -1075,12 +1076,14 @@
             return doc(db, 'users', getUserEmailKey(currentUser), 'workouts', logId.toString());
         }
 
+        window.addEventListener('exercises-updated', ({ detail }) => { exerciseLibrary = detail; });
+
         // Load Exercise Library for validation
         async function loadExerciseLibrary() {
             try {
-                exerciseLibrary = await window.WorkoutConfig.loadExercises('exercises.json');
+                exerciseLibrary = await window.WorkoutConfig.loadExercises();
             } catch (err) {
-                console.error("Failed to load exercises.json for validation:", err);
+                console.error("Failed to load exercise library for validation:", err);
             }
         }
 

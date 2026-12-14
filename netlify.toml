@@ -2,6 +2,9 @@
   command = "jekyll build"
   publish = "_site"
 
+[context.production]
+  command = "jekyll build && node workouts/_scripts/publish-exercises.mjs"
+
 [build.environment]
   JEKYLL_ENV = "production"
   RUBY_VERSION = "3.2.0"
