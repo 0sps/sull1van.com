@@ -283,6 +283,8 @@ flowchart TD
 
 The checked-in `firestore.rules` and `body-firestore.rules` grant read and write access across document paths to the signed-in owner with a verified email matching the address in the rules. The workout pages use `workout-c7be0`. The Body page uses `bodydata-7a30d`, and `firebase.body.json` selects its separate rules file. Deployment state is managed separately.
 
+The live workout rules verified December 14, 2026 differ from the local wildcard policy. They allow email-matched access under `users/{email}`, owner reads of legacy workouts, and verified owner access to the two specific documents `exercises/metadata` and `exercises/catalog`. Preserve these paths when updating production rules. Netlify publishes via IAM, so a successful publication alone does not verify that a signed-in app can read the catalog.
+
 ## Static Asset / File Map
 
 ```text
