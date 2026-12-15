@@ -74,13 +74,13 @@ Then, Sixty-seven milliseconds later, `powerd` switched over to AC power.
   <thead>
     <tr>
       <th>Time</th>
-      <th>What happened</th>
+      <th>Event</th>
     </tr>
   </thead>
   <tbody>
-    <tr><td>5:21 PM</td><td>Mac rebooted, SMC interrupt mask errors started</td></tr>
-    <tr><td>5:24 PM</td><td>100W charger listed in adapter details, <span class="diff-neg">0 W coming in (33% battery)</span></td></tr>
-    <tr><td>5:25:18 PM</td><td>769th mask error logged, followed by the last power-selection event</td></tr>
+    <tr><td>5:21 PM</td><td>Mac rebooted, SMC errors start</td></tr>
+    <tr><td>5:24 PM</td><td>100W charger listed in adapter details, <span class="diff-neg">0 W coming in</span></td></tr>
+    <tr><td>5:25:18 PM</td><td>769th mask error logged</td></tr>
     <tr><td>+67 ms</td><td><span class="diff-pos">macOS switched to AC power</span></td></tr>
     <tr><td>5:27 PM</td><td><span class="diff-pos">Drawing 86.6 W, battery up to 36%</span></td></tr>
   </tbody>
@@ -122,7 +122,7 @@ First, Codex checked the Mac's 24 MHz hardware clock (`machTimestamp`) across fo
 
 I also had a **macOS 27.3** update sitting there. Codex checked the installer and saw that 27.3 actually included a newer SMC firmware build for my Mac (`7372.41.4` to `7372.61.1`), so I went ahead and installed it. As soon as it finished updating and booted up, port 3 was connected, incoming power was `0 W`, and the Mac had already logged 1,094 mask failures on startup. The SMC firmware updated, while the USB-C controller firmware (`00702100`) and `AppleHPM` driver (`3.4.4`) stayed the exact same.
 
-After that we tried putting the Mac to sleep for 30 seconds to see if waking it up would kick charging back on. It didn't, though checking the ports right after wake turned up something pretty strange. Codex queried all four CD3217 port controllers from two different sides: from macOS (`hpmdiagnose`) and from the SMC (`smcDiagnose` and `AppleSmartBattery`).
+After that I tried putting the Mac to sleep for 30 seconds to see if waking it up would kick charging back on. It didn't, though checking the ports right after wake turned up something pretty strange. Codex queried all four CD3217 port controllers from two different sides: from macOS (`hpmdiagnose`) and from the SMC (`smcDiagnose` and `AppleSmartBattery`).
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -273,7 +273,7 @@ Could one loose logic board screw actually cause all of this? It makes a decent 
 
 <br>
 
-## Where things stand
+## Conclusion.. it's fixed I guess
 
 To be fair, it's only been since last night. Most of that time was spent on battery, and we've only had two charging sessions this morning. So I'm going to keep an eye on those four `PortControllerI2cErrCount` counters over the next few days to see if they actually stay at zero through normal use, sleep cycles, and reboots.
 
