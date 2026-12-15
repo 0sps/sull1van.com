@@ -8,7 +8,7 @@ accent_color: "#93c5fd"
 
 <br>
 
-Around March 2026, my 14-inch M1 Max MacBook Pro started randomly refusing to charge. It didn't matter what charger I used, whether it was a AOHI 65W charger (one of the best if you read my other blog post :), a 100W charger, an official Apple charger, and even charging via MagSafe. I'd have the cable plugged in, and the battery would just sit there dropping percent by percent like nothing was connected. At the same time, the Mac also wouldn't recognize USB devices or charge my phone if I plugged it in.
+Around March 2026, my 14-inch M1 Max MacBook Pro started randomly refusing to charge. It didn't matter what charger I used, whether it was a AOHI 65W charger (one of the best [if you read my other blog post](https://sull1van.com/a-dozen-chargers-in-the-lab) :), a 100W charger, an official Apple charger, and even charging via MagSafe. I'd have the cable plugged in, and the battery would just sit there dropping percent by percent like nothing was connected. At the same time, the Mac also wouldn't recognize USB devices or charge my phone if I plugged it in.
 
 Back in July, I took it to Apple and they replaced almost the entire computer. New logic board, Touch ID sensor, keyboard, top case, and more, basically keeping only the outer housing. I got it back, restored from Time Machine, and the exact same issue started happening again. Since Apple's diagnostics passed, they told me it wasn't a hardware problem.
 
