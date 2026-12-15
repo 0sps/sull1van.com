@@ -3,7 +3,6 @@ layout: post
 title: "My MacBook Wouldn't Charge (Even After Apple Replaced the Logic Board)"
 date: 2026-12-14
 tags: [personal, tech]
-published: true
 accent_color: "#93c5fd"
 ---
 
