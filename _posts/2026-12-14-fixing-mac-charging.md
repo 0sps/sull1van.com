@@ -8,9 +8,9 @@ accent_color: "#93c5fd"
 
 <br>
 
-Around March 2026, my 14-inch M1 Max MacBook Pro started randomly refusing to charge. It didn't matter what charger I used. It would happen on a 65W charger, a 100W charger, an official Apple charger, and even MagSafe. I'd have the cable plugged in, and the battery would just sit there dropping percent by percent like nothing was connected. When it happened, the Mac also wouldn't recognize USB devices or charge my phone if I plugged it in.
+Around March 2026, my 14-inch M1 Max MacBook Pro started randomly refusing to charge. It didn't matter what charger I used, whether it was a AOHI 65W charger (one of the best if you read my other blog post :), a 100W charger, an official Apple charger, and even charging via MagSafe. I'd have the cable plugged in, and the battery would just sit there dropping percent by percent like nothing was connected. At the same time, the Mac also wouldn't recognize USB devices or charge my phone if I plugged it in.
 
-Back in July, I took it to Apple and they replaced almost the entire computer. They swapped out the logic board, all three USB-C boards, the MagSafe 3 board, the Touch ID board, and the top case and battery, basically keeping only the outer housing. I got it back, restored from Time Machine, and the exact same issue started happening again. Since Apple's diagnostics passed, they told me it wasn't a hardware problem.
+Back in July, I took it to Apple and they replaced almost the entire computer. New logic board, Touch ID sensor, keyboard, top case, and more, basically keeping only the outer housing. I got it back, restored from Time Machine, and the exact same issue started happening again. Since Apple's diagnostics passed, they told me it wasn't a hardware problem.
 
 So naturally I assumed it *had* to be something in my software, probably something that came along with my Time Machine backup. On December 14, I finally sat down with Codex to track it down once and for all.
 
@@ -53,19 +53,21 @@ So naturally I assumed it *had* to be something in my software, probably somethi
 
 ## Catching it in the logs
 
-Around 5:24 PM on December 14, it happened again. I had a 100W USB-C wall charger plugged straight into the Mac, and the battery was at 33% and slowly draining. I opened Codex and asked it to look at what the Mac was actually seeing at the port.
+Around 5:24 PM on December 14, it happened again. I had a 100W USB-C wall charger plugged straight into the Mac, and the battery was at 33% and slowly draining. I opened Codex and asked it to look at what the Mac was seeing at the port.
 
 Turns out the system's own power readings disagreed with each other. macOS had my 100W, 20V, 5A charger listed under `AdapterDetails`, so the port knew something was plugged in. At the same time, `ExternalConnected` was `No`, `SystemPowerIn` was `0 W`, and the battery was supplying the entire 13.2W load by itself.
 
-Then, at 5:25:18 PM, it just started charging out of nowhere. I hadn't touched the cable or anything. It jumped up to 86.6W and the battery started climbing to 34%, then 36%.
+Then, at 5:25:18 PM, it just started charging out of nowhere. I hadn't touched the cable or anything. It jumped up to 86.6W and the battery started climbing to 34%, then 36%. *wtf?*
 
-Because Codex caught it live, we were able to look back through the system logs from the 5:21 PM reboot right up to when charging kicked back in. In those few minutes, the Mac had logged **769 errors** coming from Apple's System Management Controller (SMC) firmware:
+Previously this only happened in the past, and I looked stupid trying to explain it to people. But because Codex caught it live, we were able to look back through the system logs and see what happened. Lo and behold, the Mac had logged **769 errors** coming from Apple's System Management Controller (SMC) firmware:
 
 ```text
 kernel (RTBuddy) [SMC:ace.cpp:6852] Get Interrupt Mask Fail OneAceInt 0x0
 ```
 
-Right as those errors stopped at 5:25:18 PM, the SMC logged `Elec: Elec Cause 0x200000` 95 times over about 38 seconds, then `0x20000000000`. Sixty-seven milliseconds later, `powerd` switched over to AC power.
+Right as *those* errors stopped at 5:25:18 PM, the SMC logged `Elec: Elec Cause 0x200000` 95 times over about 38 seconds, then `0x20000000000`. 
+
+Then, Sixty-seven milliseconds later, `powerd` switched over to AC power.
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -93,33 +95,22 @@ So the USB-C port was seeing the charger, and then something was going wrong whe
 
 My first guess was **AlDente Pro**. I used to run it on this Mac, and I never had any charging issues before using that app. AlDente changes SMC charging settings [<a href="#ref-0" class="cite-link">0</a>], so I figured it might have left something messed up behind.
 
-I had already tried AlDente's Apple Silicon reset steps (keep the charger plugged in, shut down, close the lid for two full minutes, turn it back on) [<a href="#ref-1" class="cite-link">1</a>] plenty of times, and it never did anything. Still, when Codex checked my background services, it found two leftover `launchd` entries for AlDente (`AlDente Pro helper` and `AlDente Pro Setapp helper`). The actual apps and binaries were already deleted, so these were just leftover entries sitting in a SIP-protected macOS database.
+I had already tried AlDente's Apple Silicon reset steps (keep the charger plugged in, shut down, close the lid for two full minutes, turn it back on) [<a href="#ref-1" class="cite-link">1</a>] plenty of times, and it never did anything. Still, when Codex checked my background services, it found two leftover `launchd` entries for AlDente (`AlDente Pro helper` and `AlDente Pro Setapp helper`). The actual binaries for those apps were already deleted, so these were just leftover entries sitting in a SIP-protected macOS database.
 
-Since normal macOS won't let you edit that file, Codex wrote a quick script to back up the plist into my home folder and remove just those two entries while keeping SIP on. I booted into macOS Recovery, ran the script in Terminal, and restarted.
+Since normal macOS won't let you edit that file, Codex wrote a quick script to back up the plist into my home folder and remove just those two entries while keeping SIP on. I booted into macOS Recovery, ran the script in Terminal, and restarted. (We had to do this so often that i just ended up disabling SIP)
 
-Didn't fix it. Right after the reboot, the exact same errors came back: 47 `Get Interrupt Mask Fail` errors, 249 `Elec Cause 0x200000` events over 38.0 seconds, and `PortControllerSrdyRejectCount` jumping to 249 before it finally started charging.
+This didn't fix it. Right after the reboot, the exact same errors came back:`Get Interrupt Mask Fail` errors,  `Elec Cause 0x200000` events,  and `PortControllerSrdyRejectCount` jumping to *249* before it finally started charging.
 
-<details class="note-card">
-  <summary>FOOTNOTE ON APPLE'S JULY REPAIR PAPERWORK</summary>
-  <div class="note-card-body">
-    <div class="note-card-body-inner">
-      <p>Around this point I started wondering if Apple lied to me and never actually replaced the logic board back in July. Codex pulled up my July 19 service confirmation and compared the 17-character replacement logic board serial (part <code>661-21301</code>, ending in <code>...M7AA</code>) against the board currently in my Mac. They matched. (Apple's repair terms do say they can use refurbished parts that pass their tests, so it wasn't guaranteed to be factory new, just a different board.)</p>
-      <p>What also stood out was the July 11 intake paperwork from before the repair. Apple's own technicians actually saw the charging and USB issue happening in person, even though their MRI diagnostic passed. The notes also mentioned my Mac had been repaired twice in seven months and that they found an extremely loose, improperly seated Touch ID board from an earlier repair. I didn't think much of that at the time.</p>
-    </div>
-  </div>
-</details>
 
 From there I decided to start clearing out every other utility on my Mac that had anything to do with the SMC.
 
-First was **Macs Fan Control**. Codex scanned 627 files, kernel extensions, and background services, and `com.crystalidea.macsfancontrol.smcwrite` was the only third-party process with an active SMC connection. I really didn't think it was Macs Fan Control because I've used it for ten years with zero issues, and the SMC errors were starting before its helper even launched. Even so, the next time the Mac dropped to 0W, I let Codex quit Macs Fan Control and unload the helper completely. The Mac kept discharging at 0W anyway (and meanwhile I plugged my iPhone into port 2 and macOS recognized it at 10 Gb/s with no problem).
+| First was **Macs Fan Control**. Codex scanned 627 files, kernel extensions, and background services, and `com.crystalidea.macsfancontrol.smcwrite` was the only third-party process with an active SMC connection. I really didn't think it was Macs Fan Control because I've used it for ten years with zero issues, and the SMC errors were starting *before* its helper even launched. Even so, the next time the Mac dropped to 0W, I let Codex quit Macs Fan Control and unload the helper completely. Just as I expected, unloading Macs fan control did nothing.
 
-Next I went ahead and uninstalled **iStat Menus**, **Sensei**, and leftover **Trim Enabler** files since I didn't use them anymore. I booted into Recovery a second time to clear out their five leftover `launchd` entries too. Fifty-three seconds after booting back into macOS, the charging delay happened again with 224 `Elec Cause` events.
+| Next I went ahead and uninstalled **iStat Menus**, **Sensei**, and leftover **Trim Enabler** files since I didn't use them anymore. I booted into Recovery a second time to clear out their five leftover `launchd` entries too (I hadn't wiseneed up to disable SIP yet). Fifty-three seconds after booting back into macOS, the charging delay happened again with more `Elec Cause` events.
 
-I also wanted to check **kernel extensions**. I've disabled SIP plenty of times in the past, so I didn't want to just assume the kernel was untouched because SIP is on today. Codex hashed my active `BootKernelCollection.kc` (124,665,856 bytes) against Apple's public macOS 27.2.1 image, and they matched byte for byte. There was an old 2024 auxiliary collection on disk with `macFUSE`, and no third-party kernel extensions were loaded [<a href="#ref-2" class="cite-link">2</a>].
+| I also wanted to check **kernel extensions**. I've disabled SIP plenty of times in the past, so I didn't want to just assume the kernel was untouched because SIP is on today. Codex hashed my active `BootKernelCollection.kc` (124,665,856 bytes) against Apple's public macOS 27.2.1 image, and they matched byte for byte. Looks like my kernel was actually the exact same as Apple's stock one. So it couldn't be anything I installed.
 
-We checked **Apple's 80% charge limit** as well, since I turned that on in System Settings after uninstalling AlDente. During the failures, `PowerUIAgent` reported `NotEngaged` and `NotChargingReason` was `128`. Earlier that afternoon when the Mac actually stopped at 80% like it's supposed to, `NotChargingReason` was `0x1000000`, so the 80% limit wasn't the issue either.
-
-Finally, while port 3 was failing, I unplugged the Mac end of the cable and moved it to **port 2** on the opposite side of the laptop. Port 2 saw the 100W charger immediately, drew 0.31W, and took 162.1 seconds (almost three minutes) before it finally started charging. Codex also kept asking me if we could test a different charger or cable until I told it to stop asking because I already knew the charger wasn't the problem.
+(Quick note: We checked **Apple's 80% charge limit** in system settings as well, but this was NOT it. When Apple's system settings stops charging due to the 80% cutoff, it uses a different system event than what we were seeing.)
 
 <br>
 
@@ -129,7 +120,7 @@ At this point I was running out of software to blame, and then two things pretty
 
 First, Codex checked the Mac's 24 MHz hardware clock (`machTimestamp`) across four different boots. On all four boots, the first `Get Interrupt Mask Fail` error showed up about half a second **before macOS even identified the BSD root volume**. On three of those four boots, it even happened milliseconds before `AppleHPMBusController` started. None of my restored apps or login items are even running at that point in startup.
 
-Second, I had a **macOS 27.3** update sitting there. Codex checked the installer and saw that 27.3 actually included a newer SMC firmware build for my Mac (`7372.41.4` to `7372.61.1`), so I went ahead and installed it. As soon as it finished updating and booted up, port 3 was connected, incoming power was `0 W`, and the Mac had already logged 1,094 mask failures on startup. The SMC firmware updated, while the USB-C controller firmware (`00702100`) and `AppleHPM` driver (`3.4.4`) stayed the exact same.
+I also had a **macOS 27.3** update sitting there. Codex checked the installer and saw that 27.3 actually included a newer SMC firmware build for my Mac (`7372.41.4` to `7372.61.1`), so I went ahead and installed it. As soon as it finished updating and booted up, port 3 was connected, incoming power was `0 W`, and the Mac had already logged 1,094 mask failures on startup. The SMC firmware updated, while the USB-C controller firmware (`00702100`) and `AppleHPM` driver (`3.4.4`) stayed the exact same.
 
 After that we tried putting the Mac to sleep for 30 seconds to see if waking it up would kick charging back on. It didn't, though checking the ports right after wake turned up something pretty strange. Codex queried all four CD3217 port controllers from two different sides: from macOS (`hpmdiagnose`) and from the SMC (`smcDiagnose` and `AppleSmartBattery`).
 
@@ -152,9 +143,9 @@ After that we tried putting the Mac to sleep for 30 seconds to see if waking it 
 </table>
 </div>
 
-So macOS could talk to port 3's controller and read its firmware with no problem, while the SMC was seeing nothing at all for that exact same chip.
+So macOS could communicate with port 3's controller and read its firmware with no problem, while the SMC was seeing nothing at all for that exact same chip.
 
-To be 100% sure it wasn't my macOS install, I booted into **macOS Recovery** and ran a read-only script (`ports.sh`) that logged the ports and SMC errors for about two minutes. Then I rebooted straight into normal macOS to compare.
+The same thing was happening in macOS recovery, so now it was clear this was a hardware-level issue:
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -175,13 +166,13 @@ To be 100% sure it wasn't my macOS install, I booted into **macOS Recovery** and
 </table>
 </div>
 
-Recovery had the exact same delay and the exact same SMC errors. That pretty much cleared my Time Machine backup and all my installed apps.
+Recovery had the exact same delay and the exact same SMC errors. That pretty much exonerated anything I may have installed.
 
 <br>
 
-## Digging into I2C and the logic board
+## New suspect: I2C and the logic board
 
-Since it was happening inside Recovery too, we started looking closer at how the SMC actually talks to the CD3217 USB-C controllers. Codex went back to a ~13-minute charging outage from earlier that evening (6:34 PM to 6:47 PM) and the numbers lined up almost suspiciously well:
+Since it was happening inside Recovery too, we started looking closer at how the SMC actually communicates with the CD3217 USB-C controllers. Codex went back to a ~13-minute charging outage from earlier that evening (6:34 PM to 6:47 PM) and the numbers lined up almost suspiciously well:
 
 - The SMC logged **4,864** `aceElec` `0x200000` power-selection events.
 - `PortControllerSrdyRejectCount` went up by **4,864** (`296` to `5,160`).
@@ -198,7 +189,7 @@ Combined interval when both happen  : 401.47 ms  (150.45 + 251.01 = 401.46 ms)
 
 That's within 10 microseconds. It looked like the SMC's normal 150 ms retry loop was running into a ~250 ms communication timeout over and over until it finally got through.
 
-On the 14-inch 2021 M1 Max (`820-02098` logic board), the CD3217 controllers have two separate communication paths [<a href="#ref-3" class="cite-link">3</a>]. macOS talks to them through `AppleHPM`, and the SMC has its own shared 1.2V I2C bus (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and interrupt line `UPC_SMC_I2C_INT_L`) connected to all four controllers, including MagSafe:
+On the 14-inch 2021 M1 Max (`820-02098` logic board), the CD3217 controllers have two separate communication paths [<a href="#ref-3" class="cite-link">3</a>]. macOS communicates to them through `AppleHPM`, and the SMC has its own shared 1.2V I2C bus (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and interrupt line `UPC_SMC_I2C_INT_L`) connected to all four controllers, including MagSafe:
 
 ```text
                    SMC
@@ -212,7 +203,8 @@ On the 14-inch 2021 M1 Max (`820-02098` logic board), the CD3217 controllers hav
      USB-C    USB-C   USB-C   MagSafe
 ```
 
-That actually explained a lot. It explained how macOS could read port 3's firmware while the SMC couldn't, and how one bad signal on that shared bus could break charging on every USB-C port and MagSafe at once.
+While I won't pretend to be an expert in electrical engineering, I think I can see what is going on here. This explains how macOS could read port 3's firmware while the SMC couldn't, and how one bad read on that shared bus could break everything for all USB-C ports and magsafe at once. on every USB-C port and MagSafe at once.
+
 
 <details class="note-card">
   <summary>FOOTNOTE ON HOW OPEN-DRAIN I2C WORKS</summary>
@@ -225,17 +217,27 @@ That actually explained a lot. It explained how macOS could read port 3's firmwa
   </div>
 </details>
 
-Since I already own a **Rigol DS1054Z** oscilloscope, I started thinking about probing `SDA` and `SCL` myself during a failure. Most schematic sites wanted $25 for a 3-month subscription just to download the `820-02098` boardview, so I found a free public copy instead and had Codex decode its 5,020 components, 19,159 pins, and 1,138 test points into an interactive HTML map.
+Since I already own a **Rigol DS1054Z** oscilloscope, I started thinking about probing `SDA` and `SCL` myself during a failure. 
+I took the bottom cover off my MacBook and took some close-up photos of the logic board. Turns out checking these pins will be a MESS. Here's a photo of my mac's logic board, with the probing pins circled:
 
-I took the bottom cover off my MacBook and took some close-up photos of the logic board. Codex matched the layout in my photo to **J5101**, an unused battery debug pad array on the exposed side of the board. All three lines we cared about (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and `UPC_SMC_I2C_INT_L`) were right next to each other in two vertical rows of eight tiny pads, right below a circular ground ring (`PG0406`).
+<div class="board-photo-grid">
+  <figure class="board-photo-item">
+    <img src="/assets/images/2026-12-14-fixing-mac-charging/logic-board.jpg" alt="MacBook Pro M1 Max logic board with J5101 probing area circled" />
+    <figcaption>The J5101 debug pads circled on the exposed side of the logic board.</figcaption>
+  </figure>
+  <figure class="board-photo-item">
+    <img src="/assets/images/2026-12-14-fixing-mac-charging/j5101-closeup.jpg" alt="Zoomed-in close-up of the J5101 debug pads next to the circular ground ring" />
+    <figcaption>Zoomed in on those two rows of eight pads (SDA, SCL, and INT) next to the ground ring.</figcaption>
+  </figure>
+</div>
 
-The problem is those pads are only **0.35 mm** apart. These are the tiniest connections I've ever seen, and regular handheld Rigol probes would immediately slip and short adjacent pins (plus one gold pad right underneath is a 3.8V rail). On top of that, a normal probe in 1X mode adds 50 pF of capacitance, which adds about 63.5 ns of rise time on a 1.5 k&Omega; pull-up and could change the exact timing behavior we were trying to measure. So we looked up hands-free **Sensepeek PCBite SQ500** needle probes [<a href="#ref-6" class="cite-link">6</a>] (9 pF capacitance, 0.30 mm minimum angled spacing). Two SQ500 probes plus the XL magnetic baseplate came out to **$371**.
+The problem is those pads are only **0.35 mm** apart. These are the tiniest connections I've ever seen, and regular handheld Rigol probes would immediately slip and short adjacent pins. On top of that, a normal probe in 1X mode adds 50 pF of capacitance, which adds about 63.5 ns of rise time on a 1.5 k&Omega; pull-up and could change the exact timing behavior we were trying to measure.
 
 <br>
 
 ## The loose screw
 
-While I already had the bottom cover off from taking those photos of the board, I noticed one of the big screws near the fans was completely unscrewed and had fallen off. It's one of the ones with a little gold ring on the board where the screw goes in.
+While I already had the bottom cover off from taking those photos of the board, I noticed one of the big screws near the fans was completely unscrewed and had fallen off. It's one of the ones with a little gold ring (a ground) on the board where the screw goes in.
 
 Around **9:30 PM** on December 14, I screwed it back in and put the bottom cover back on.
 
@@ -273,7 +275,7 @@ Could one loose logic board screw actually cause all of this? It makes a decent 
 
 ## Where things stand
 
-To be fair, it's only been since last night. Most of that time was overnight on battery, and we've only had two charging sessions this morning. So I'm going to keep an eye on those four `PortControllerI2cErrCount` counters over the next few days to see if they actually stay at zero through normal use, sleep cycles, and reboots.
+To be fair, it's only been since last night. Most of that time was spent on battery, and we've only had two charging sessions this morning. So I'm going to keep an eye on those four `PortControllerI2cErrCount` counters over the next few days to see if they actually stay at zero through normal use, sleep cycles, and reboots.
 
 Either way, I'm definitely holding off on spending $371 on oscilloscope probes for now.
 
@@ -291,3 +293,144 @@ I went into this 100% sure some leftover app in my Time Machine backup was break
 <p id="ref-5"><a href="https://openboarddata.org/?a=showboardsolutions&bpath=laptops%2Fapple%2F820-02098" class="ref-marker">[5]</a> OpenBoardData, Apple 820-02098 reference measurements (RD190, RD191, I2C_SMC_UPC): <a href="https://openboarddata.org/?a=showboardsolutions&bpath=laptops%2Fapple%2F820-02098">https://openboarddata.org/?a=showboardsolutions&bpath=laptops%2Fapple%2F820-02098</a></p>
 <p id="ref-6"><a href="https://www.batronix.com/files/Sensepeek/2024/UG-SQXX0.pdf#page=40" class="ref-marker">[6]</a> Sensepeek, SQ Series Handsfree Oscilloscope Probes User Guide: <a href="https://www.batronix.com/files/Sensepeek/2024/UG-SQXX0.pdf#page=40">https://www.batronix.com/files/Sensepeek/2024/UG-SQXX0.pdf#page=40</a></p>
 <p id="ref-7"><a href="https://support.apple.com/en-us/100560" class="ref-marker">[7]</a> Apple Repair Manual, MacBook Pro (14-inch, 2021) Logic Board Replacement (T5 screws 923-07039): <a href="https://support.apple.com/en-us/100560">https://support.apple.com/en-us/100560</a></p>
+
+<style>
+  .board-photo-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+    margin: 1.75rem 0;
+    align-items: start;
+  }
+  @media (min-width: 600px) {
+    .board-photo-grid {
+      grid-template-columns: 1.35fr 1fr;
+    }
+  }
+  .board-photo-item {
+    margin: 0;
+    text-align: center;
+  }
+  .board-photo-item img {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 8px;
+    border: 1px solid var(--table-cell-border);
+  }
+  .board-photo-item figcaption {
+    margin-top: 0.5rem;
+    font-size: 0.85em;
+    color: var(--post-gallery-caption);
+  }
+  .img-lightbox-trigger { cursor: zoom-in; }
+  #img-lightbox {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    box-sizing: border-box;
+    background: rgba(0, 0, 0, 0);
+    backdrop-filter: blur(0px);
+    transition: background 0.35s ease, backdrop-filter 0.35s ease;
+    cursor: zoom-out;
+  }
+  #img-lightbox.is-open {
+    background: rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(6px);
+  }
+  #img-lightbox img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    transform: scale(0.85);
+    opacity: 0;
+    transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
+  }
+  #img-lightbox.is-open img {
+    transform: scale(1);
+    opacity: 1;
+  }
+  .img-lightbox-close {
+    position: absolute;
+    top: 18px;
+    right: 24px;
+    font-size: 2em;
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.8);
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-family: sans-serif;
+    user-select: none;
+  }
+  .img-lightbox-hint {
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255, 255, 255, 0.55);
+    font-family: sans-serif;
+    font-size: 0.82em;
+    letter-spacing: 1.5px;
+    user-select: none;
+    pointer-events: none;
+  }
+</style>
+
+<div id="img-lightbox">
+  <button class="img-lightbox-close" aria-label="Close">&#x2715;</button>
+  <img src="" alt="">
+  <span class="img-lightbox-hint">click anywhere to dismiss</span>
+</div>
+
+<script>
+  (function () {
+    var lightbox = document.getElementById('img-lightbox');
+    if (!lightbox) return;
+    var lightboxImg = lightbox.querySelector('img');
+    var main = document.querySelector('main') || document.body;
+
+    function openLightbox(src, alt) {
+      lightboxImg.src = src;
+      lightboxImg.alt = alt || '';
+      lightbox.style.display = 'flex';
+      document.body.style.overflow = 'hidden';
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          lightbox.classList.add('is-open');
+        });
+      });
+    }
+
+    function closeLightbox() {
+      lightbox.classList.remove('is-open');
+      setTimeout(function () {
+        lightbox.style.display = 'none';
+        lightboxImg.src = '';
+        document.body.style.overflow = '';
+      }, 350);
+    }
+
+    Array.prototype.forEach.call(main.querySelectorAll('img'), function (img) {
+      if (img.closest('#img-lightbox')) return;
+      img.classList.add('img-lightbox-trigger');
+      img.addEventListener('click', function (e) {
+        var anchor = img.closest('a');
+        if (anchor) e.preventDefault();
+        e.stopPropagation();
+        openLightbox(img.currentSrc || img.src, img.alt);
+      });
+    });
+
+    lightbox.addEventListener('click', closeLightbox);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && lightbox.classList.contains('is-open')) closeLightbox();
+    });
+  })();
+</script>
