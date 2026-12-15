@@ -8,20 +8,20 @@ accent_color: "#93c5fd"
 
 <br>
 
-Since March 2026, my 14-inch M1 Max MacBook Pro randomly refused to charge. It didn't matter whether I plugged in a 65W charger, a 100W charger, an Apple brick, or MagSafe. The laptop would sit there with the cable plugged in, lose battery percent by the minute, refuse to charge my phone, and sometimes stop recognizing USB devices altogether.
+Around March 2026, my 14-inch M1 Max MacBook Pro started randomly refusing to charge. It didn't matter what charger I used. It would happen on a 65W charger, a 100W charger, an official Apple charger, and even MagSafe. I'd have the cable plugged in, and the battery would just sit there dropping percent by percent like nothing was connected. When it happened, the Mac also wouldn't recognize USB devices or charge my phone if I plugged it in.
 
-The weirdest part was that Apple had already replaced almost the entire computer in July. New logic board, new USB-C boards, new MagSafe board, new Touch ID board, new top case and battery. I restored my Time Machine backup onto it, and the exact same charging bug came right back. Apple ran their diagnostics, saw everything pass, and basically told me it wasn't a hardware problem.
+Back in July, I took it to Apple and they replaced almost the entire computer. They swapped out the logic board, all three USB-C boards, the MagSafe 3 board, the Touch ID board, and the top case and battery, basically keeping only the outer housing. I got it back, restored from Time Machine, and the exact same issue started happening again. Since Apple's diagnostics passed, they told me it wasn't a hardware problem.
 
-So I walked away convinced it had to be something hiding in my software. What followed was an evening with Codex tearing apart SMC logs, deleting apps from macOS Recovery, reading leaked motherboard schematics, and getting one click away from buying $371 worth of oscilloscope microprobes, right before finding the dumbest possible fix inside the case.
+So naturally I assumed it *had* to be something in my software, probably something that came along with my Time Machine backup. On December 14, I finally sat down with Codex to track it down once and for all.
 
 <div class="post-toc post-toc--glass">
   <div class="post-toc-title">Table of Contents</div>
   <ul>
-    <li><a href="#catching-the-bug-in-the-logs">Catching the bug in the logs</a></li>
-    <li><a href="#blaming-my-old-apps-and-deleting-everything">Blaming my old apps (and deleting everything)</a></li>
-    <li><a href="#ruling-out-macos">Ruling out macOS</a></li>
-    <li><a href="#the-i2c-timing-clue-and-the-oscilloscope-plan">The I2C timing clue and the oscilloscope plan</a></li>
-    <li><a href="#the-screw">The screw</a></li>
+    <li><a href="#catching-it-in-the-logs">Catching it in the logs</a></li>
+    <li><a href="#checking-my-apps-and-system-settings">Checking my apps and system settings</a></li>
+    <li><a href="#ruling-out-macos-and-time-machine">Ruling out macOS and Time Machine</a></li>
+    <li><a href="#digging-into-i2c-and-the-logic-board">Digging into I2C and the logic board</a></li>
+    <li><a href="#the-loose-screw">The loose screw</a></li>
     <li><a href="#where-things-stand">Where things stand</a></li>
     <li><a href="#references">References</a></li>
   </ul>
@@ -51,21 +51,21 @@ So I walked away convinced it had to be something hiding in my software. What fo
 
 <br>
 
-## Catching the bug in the logs
+## Catching it in the logs
 
-On December 14 around 5:24 PM, the MacBook was doing it again. A 100W USB-C charger was plugged straight into the wall and into my Mac, and the battery was sitting at 33% and draining.
+Around 5:24 PM on December 14, it happened again. I had a 100W USB-C wall charger plugged straight into the Mac, and the battery was at 33% and slowly draining. I opened Codex and asked it to look at what the Mac was actually seeing at the port.
 
-When I opened Codex and asked it to check what macOS was seeing, the live power readings contradicted each other. `AdapterDetails` actually had the 100W, 20V, 5A charger on file, so the port physically saw something plugged in. At the same time, `ExternalConnected` was `No`, `SystemPowerIn` was `0 W`, and the battery was covering the whole 13.2W system load by itself.
+Turns out the system's own power readings disagreed with each other. macOS had my 100W, 20V, 5A charger listed under `AdapterDetails`, so the port knew something was plugged in. At the same time, `ExternalConnected` was `No`, `SystemPowerIn` was `0 W`, and the battery was supplying the entire 13.2W load by itself.
 
-Then, at 5:25:18 PM, without me touching the cable at all, macOS suddenly woke up and switched to AC power. Incoming power jumped to 86.6W, and the battery climbed to 34% and then 36%.
+Then, at 5:25:18 PM, it just started charging out of nowhere. I hadn't touched the cable or anything. It jumped up to 86.6W and the battery started climbing to 34%, then 36%.
 
-That gave us a clean window in the unified system logs. Around the 5:21 PM reboot just before that recovery, the Mac had logged **769 occurrences** of a System Management Controller (SMC) firmware error:
+Because Codex caught it live, we were able to look back through the system logs from the 5:21 PM reboot right up to when charging kicked back in. In those few minutes, the Mac had logged **769 errors** coming from Apple's System Management Controller (SMC) firmware:
 
 ```text
 kernel (RTBuddy) [SMC:ace.cpp:6852] Get Interrupt Mask Fail OneAceInt 0x0
 ```
 
-Right as those mask errors stopped at 5:25:18 PM, the SMC fired `Elec: Elec Cause 0x200000` (95 times over about 38 seconds), followed by `0x20000000000`. Sixty-seven milliseconds later, `powerd` switched to `Source:AC`.
+Right as those errors stopped at 5:25:18 PM, the SMC logged `Elec: Elec Cause 0x200000` 95 times over about 38 seconds, then `0x20000000000`. Sixty-seven milliseconds later, `powerd` switched over to AC power.
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -78,58 +78,60 @@ Right as those mask errors stopped at 5:25:18 PM, the SMC fired `Elec: Elec Caus
   <tbody>
     <tr><td>5:21 PM</td><td>Mac rebooted, SMC interrupt mask errors started</td></tr>
     <tr><td>5:24 PM</td><td>100W charger listed in adapter details, <span class="diff-neg">0 W coming in (33% battery)</span></td></tr>
-    <tr><td>5:25:18 PM</td><td>769th mask error logged, followed by final power-selection event</td></tr>
+    <tr><td>5:25:18 PM</td><td>769th mask error logged, followed by the last power-selection event</td></tr>
     <tr><td>+67 ms</td><td><span class="diff-pos">macOS switched to AC power</span></td></tr>
     <tr><td>5:27 PM</td><td><span class="diff-pos">Drawing 86.6 W, battery up to 36%</span></td></tr>
   </tbody>
 </table>
 </div>
 
-So the USB-C port was detecting the charger, and then the SMC was choking during power-source selection. The question was why.
+So the USB-C port was seeing the charger, and then something was going wrong when the SMC tried to actually select it as a power source.
 
 <br>
 
-## Blaming my old apps (and deleting everything)
+## Checking my apps and system settings
 
-My immediate suspect was **AlDente Pro**. I had used it in the past, and I never had charging problems before installing it. AlDente modifies SMC charging settings [<a href="#ref-0" class="cite-link">0</a>], so I wondered if it had left some setting stuck behind.
+My first guess was **AlDente Pro**. I used to run it on this Mac, and I never had any charging issues before using that app. AlDente changes SMC charging settings [<a href="#ref-0" class="cite-link">0</a>], so I figured it might have left something messed up behind.
 
-I had already tried AlDente's Apple Silicon reset (keep the charger plugged in, shut down completely, close the lid for two full minutes, turn it back on) [<a href="#ref-1" class="cite-link">1</a>] plenty of times, and it never helped. When Codex checked my background services, it found two leftover `launchd` override entries sitting in a SIP-protected system file: `AlDente Pro helper` (disabled) and `AlDente Pro Setapp helper` (enabled). The actual helper binaries were gone, just the database entries remained.
+I had already tried AlDente's Apple Silicon reset steps (keep the charger plugged in, shut down, close the lid for two full minutes, turn it back on) [<a href="#ref-1" class="cite-link">1</a>] plenty of times, and it never did anything. Still, when Codex checked my background services, it found two leftover `launchd` entries for AlDente (`AlDente Pro helper` and `AlDente Pro Setapp helper`). The actual apps and binaries were already deleted, so these were just leftover entries sitting in a SIP-protected macOS database.
 
-Because macOS blocks editing that protected `launchd` database during normal use, Codex wrote a short cleanup script that backed up the plist to my home folder and stripped only those two entries while keeping SIP turned on. I booted into macOS Recovery, ran the script in Terminal, verified it worked, and rebooted.
+Since normal macOS won't let you edit that file, Codex wrote a quick script to back up the plist into my home folder and remove just those two entries while keeping SIP on. I booted into macOS Recovery, ran the script in Terminal, and restarted.
 
-And it failed again almost immediately. Forty-seven `Get Interrupt Mask Fail` errors, 249 `Elec Cause 0x200000` rejections over 38.0 seconds, and `PortControllerSrdyRejectCount` climbing to 249 before AC finally kicked in.
+Didn't fix it. Right after the reboot, the exact same errors came back: 47 `Get Interrupt Mask Fail` errors, 249 `Elec Cause 0x200000` events over 38.0 seconds, and `PortControllerSrdyRejectCount` jumping to 249 before it finally started charging.
 
 <details class="note-card">
   <summary>FOOTNOTE ON APPLE'S JULY REPAIR PAPERWORK</summary>
   <div class="note-card-body">
     <div class="note-card-body-inner">
-      <p>At one point I got paranoid that Apple never actually replaced the logic board in July and just lied to me. Codex pulled up my July 19 service confirmation and checked the 17-character replacement logic board serial (part <code>661-21301</code>, ending in <code>...M7AA</code>) against the live board in my Mac. Exact match. (Though Apple's repair terms do allow refurbished parts that pass testing.)</p>
-      <p>The wilder part was sitting in the July 11 intake notes from before the board swap: Apple technicians actually witnessed the charging and USB problem in person, yet their MRI hardware diagnostic still passed. They also noted the Mac had been repaired twice in seven months and found an extremely loose, improperly seated Touch ID board from an earlier repair. At the time I didn't think much of it.</p>
+      <p>Around this point I started wondering if Apple lied to me and never actually replaced the logic board back in July. Codex pulled up my July 19 service confirmation and compared the 17-character replacement logic board serial (part <code>661-21301</code>, ending in <code>...M7AA</code>) against the board currently in my Mac. They matched. (Apple's repair terms do say they can use refurbished parts that pass their tests, so it wasn't guaranteed to be factory new, just a different board.)</p>
+      <p>What also stood out was the July 11 intake paperwork from before the repair. Apple's own technicians actually saw the charging and USB issue happening in person, even though their MRI diagnostic passed. The notes also mentioned my Mac had been repaired twice in seven months and that they found an extremely loose, improperly seated Touch ID board from an earlier repair. I didn't think much of that at the time.</p>
     </div>
   </div>
 </details>
 
-From there I went full scorched earth on every other utility that could touch the SMC:
+From there I decided to start clearing out every other utility on my Mac that had anything to do with the SMC.
 
-1. I started with **Macs Fan Control**. Codex checked 627 files, kexts, and services and found `com.crystalidea.macsfancontrol.smcwrite` was the only third-party client with an active SMC connection. I didn't think it was the culprit since I've run Macs Fan Control for ten years without a single issue, and the errors were starting before the helper even launched. Still, when the Mac dropped to 0W again, Codex quit the app and unloaded the helper completely. The Mac kept discharging at 0W (while happily recognizing my iPhone at 10 Gb/s on port 2).
-2. Next I uninstalled **iStat Menus**, **Sensei**, and leftover **Trim Enabler** helpers, even though all of them were inactive. Then I booted into Recovery a second time to wipe their five leftover `launchd` records too. Fifty-three seconds after the next normal boot, it failed again with 224 `Elec Cause` events.
-3. Because I've disabled SIP plenty of times in the past, I didn't want to assume the **kernel** was clean just because SIP was on today. Codex hashed my active `BootKernelCollection.kc` (124,665,856 bytes) against Apple's public macOS 27.2.1 restore image. Byte-for-byte identical. An old 2024 auxiliary collection had `macFUSE`, and zero third-party kexts were loaded [<a href="#ref-2" class="cite-link">2</a>].
-4. I also checked **Apple's 80% charge limit**, which I had turned on in System Settings after ditching AlDente. During failures, `PowerUIAgent` reported `NotEngaged` and `NotChargingReason` was `128`, whereas when it legitimately paused at 80% earlier that afternoon, `NotChargingReason` was `0x1000000`.
-5. Finally, during a live failure on port 3, I moved the exact same cable to **port 2** on the opposite side of the Mac. Port 2 detected the 100W charger right away, pulled 0.31W, and took 162.1 seconds (almost three minutes) to accept AC power. Codex also asked me multiple times to swap chargers and cables until I finally told it to never ask me about the charger again.
+First was **Macs Fan Control**. Codex scanned 627 files, kernel extensions, and background services, and `com.crystalidea.macsfancontrol.smcwrite` was the only third-party process with an active SMC connection. I really didn't think it was Macs Fan Control because I've used it for ten years with zero issues, and the SMC errors were starting before its helper even launched. Even so, the next time the Mac dropped to 0W, I let Codex quit Macs Fan Control and unload the helper completely. The Mac kept discharging at 0W anyway (and meanwhile I plugged my iPhone into port 2 and macOS recognized it at 10 Gb/s with no problem).
 
-Every single software suspect I had in mind was getting crossed off, and the Mac was still refusing to charge.
+Next I went ahead and uninstalled **iStat Menus**, **Sensei**, and leftover **Trim Enabler** files since I didn't use them anymore. I booted into Recovery a second time to clear out their five leftover `launchd` entries too. Fifty-three seconds after booting back into macOS, the charging delay happened again with 224 `Elec Cause` events.
+
+I also wanted to check **kernel extensions**. I've disabled SIP plenty of times in the past, so I didn't want to just assume the kernel was untouched because SIP is on today. Codex hashed my active `BootKernelCollection.kc` (124,665,856 bytes) against Apple's public macOS 27.2.1 image, and they matched byte for byte. There was an old 2024 auxiliary collection on disk with `macFUSE`, and no third-party kernel extensions were loaded [<a href="#ref-2" class="cite-link">2</a>].
+
+We checked **Apple's 80% charge limit** as well, since I turned that on in System Settings after uninstalling AlDente. During the failures, `PowerUIAgent` reported `NotEngaged` and `NotChargingReason` was `128`. Earlier that afternoon when the Mac actually stopped at 80% like it's supposed to, `NotChargingReason` was `0x1000000`, so the 80% limit wasn't the issue either.
+
+Finally, while port 3 was failing, I unplugged the Mac end of the cable and moved it to **port 2** on the opposite side of the laptop. Port 2 saw the 100W charger immediately, drew 0.31W, and took 162.1 seconds (almost three minutes) before it finally started charging. Codex also kept asking me if we could test a different charger or cable until I told it to stop asking because I already knew the charger wasn't the problem.
 
 <br>
 
-## Ruling out macOS
+## Ruling out macOS and Time Machine
 
-Two experiments completely killed my Time Machine theory.
+At this point I was running out of software to blame, and then two things pretty much ruled out my Time Machine backup altogether.
 
-First, Codex lined up the 24 MHz hardware clock (`machTimestamp`) across four separate boots. On every single boot, `Get Interrupt Mask Fail` started **before macOS even identified the BSD root volume** (about half a second early), and on three of the four boots it even fired milliseconds before `AppleHPMBusController` loaded. No restored app from my Time Machine backup is even running when the first errors appear.
+First, Codex checked the Mac's 24 MHz hardware clock (`machTimestamp`) across four different boots. On all four boots, the first `Get Interrupt Mask Fail` error showed up about half a second **before macOS even identified the BSD root volume**. On three of those four boots, it even happened milliseconds before `AppleHPMBusController` started. None of my restored apps or login items are even running at that point in startup.
 
-Second, there was a **macOS 27.3** update waiting, and Codex extracted the SMC firmware binary from the installer to verify it actually updated the component throwing our error (`7372.41.4` to `7372.61.1`). I installed 27.3 myself. As soon as it booted back up with the new SMC firmware, port 3 showed connected, incoming power was `0 W`, and the Mac had already logged 1,094 mask failures on startup. While the SMC firmware updated, the USB-C controller firmware (`00702100`) and `AppleHPM` driver (`3.4.4`) stayed identical.
+Second, I had a **macOS 27.3** update sitting there. Codex checked the installer and saw that 27.3 actually included a newer SMC firmware build for my Mac (`7372.41.4` to `7372.61.1`), so I went ahead and installed it. As soon as it finished updating and booted up, port 3 was connected, incoming power was `0 W`, and the Mac had already logged 1,094 mask failures on startup. The SMC firmware updated, while the USB-C controller firmware (`00702100`) and `AppleHPM` driver (`3.4.4`) stayed the exact same.
 
-Next we ran a 30-second sleep test. Sleeping and waking didn't fix charging, but querying the hardware right afterward turned up something bizarre. We polled the four CD3217 controllers from two different sides: through macOS (`hpmdiagnose`) and through the SMC (`smcDiagnose` / `AppleSmartBattery`).
+After that we tried putting the Mac to sleep for 30 seconds to see if waking it up would kick charging back on. It didn't, though checking the ports right after wake turned up something pretty strange. Codex queried all four CD3217 port controllers from two different sides: from macOS (`hpmdiagnose`) and from the SMC (`smcDiagnose` and `AppleSmartBattery`).
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -150,9 +152,9 @@ Next we ran a 30-second sleep test. Sleeping and waking didn't fix charging, but
 </table>
 </div>
 
-macOS could talk to port 3's CD3217 chip just fine, while the SMC thought that same chip had no firmware version at all.
+So macOS could talk to port 3's controller and read its firmware with no problem, while the SMC was seeing nothing at all for that exact same chip.
 
-To settle the Time Machine question once and for all, I booted into **macOS Recovery** and ran a read-only diagnostic script (`ports.sh`) to log charging from outside my installed OS. Then I restarted into normal macOS right after.
+To be 100% sure it wasn't my macOS install, I booted into **macOS Recovery** and ran a read-only script (`ports.sh`) that logged the ports and SMC errors for about two minutes. Then I rebooted straight into normal macOS to compare.
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -173,31 +175,30 @@ To settle the Time Machine question once and for all, I booted into **macOS Reco
 </table>
 </div>
 
-Recovery reproduced the exact same bug. My Time Machine backup, my apps, and my macOS install were completely innocent.
+Recovery had the exact same delay and the exact same SMC errors. That pretty much cleared my Time Machine backup and all my installed apps.
 
 <br>
 
-## The I2C timing clue and the oscilloscope plan
+## Digging into I2C and the logic board
 
-At this point we were staring at a hardware or firmware communication fault between the SMC and the CD3217 USB-C port controllers. Then Codex pulled the timestamps from a nearly 13-minute outage on 27.2.1 and found math that was way too clean to be random noise.
+Since it was happening inside Recovery too, we started looking closer at how the SMC actually talks to the CD3217 USB-C controllers. Codex went back to a ~13-minute charging outage from earlier that evening (6:34 PM to 6:47 PM) and the numbers lined up almost suspiciously well:
 
-During that single outage from 6:34 PM to 6:47 PM:
 - The SMC logged **4,864** `aceElec` `0x200000` power-selection events.
-- `PortControllerSrdyRejectCount` jumped by **4,864** (`296` to `5,160`).
-- `PortControllerI2cErrCount` on controller 0 jumped by 4,904 while the other three controllers only bumped by 41, 40, and 39. Subtracting that median 40 gives **4,864** excess I2C errors.
-- **95 milliseconds** after event #4,864, external power turned on at 86.6W.
+- `PortControllerSrdyRejectCount` went up by **4,864** (`296` to `5,160`).
+- `PortControllerI2cErrCount` on controller 0 went up by 4,904, while the other three controllers only went up by 41, 40, and 39. Subtracting 40 from 4,904 gives **4,864**.
+- **95 milliseconds** after that 4,864th event, AC power turned on at 86.6W.
 
-When we measured the intervals between those events on the 24 MHz hardware clock, they formed an exact arithmetic fingerprint:
+When Codex checked the spacing between those timestamps on the hardware clock, the timing was super consistent too:
 
 ```text
 Power-source selection retry median : 150.45 ms
 Interrupt mask failure median       : 251.01 ms
-Combined interval when both fire    : 401.47 ms  (150.45 + 251.01 = 401.46 ms)
+Combined interval when both happen  : 401.47 ms  (150.45 + 251.01 = 401.46 ms)
 ```
 
-That was within 10 microseconds. The SMC's normal 150 ms retry loop was hitting a 250 ms I2C communication timeout over and over again.
+That's within 10 microseconds. It looked like the SMC's normal 150 ms retry loop was running into a ~250 ms communication timeout over and over until it finally got through.
 
-On the 14-inch 2021 M1 Max (`820-02098` logic board), the CD3217 controllers actually talk to the system over two separate paths [<a href="#ref-3" class="cite-link">3</a>]. The CPU talks to them through `AppleHPM`, while the SMC has its own shared 1.2V I2C bus (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and interrupt line `UPC_SMC_I2C_INT_L`) wired to all four controllers, including MagSafe:
+On the 14-inch 2021 M1 Max (`820-02098` logic board), the CD3217 controllers have two separate communication paths [<a href="#ref-3" class="cite-link">3</a>]. macOS talks to them through `AppleHPM`, and the SMC has its own shared 1.2V I2C bus (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and interrupt line `UPC_SMC_I2C_INT_L`) connected to all four controllers, including MagSafe:
 
 ```text
                    SMC
@@ -211,36 +212,36 @@ On the 14-inch 2021 M1 Max (`820-02098` logic board), the CD3217 controllers act
      USB-C    USB-C   USB-C   MagSafe
 ```
 
-That single diagram explained two mysteries at once: how macOS could read port 3's firmware while the SMC couldn't, and how one bad line or controller on that shared bus could knock out charging on every USB-C port and MagSafe at the same time.
+That actually explained a lot. It explained how macOS could read port 3's firmware while the SMC couldn't, and how one bad signal on that shared bus could break charging on every USB-C port and MagSafe at once.
 
 <details class="note-card">
-  <summary>FOOTNOTE ON OPEN-DRAIN I2C AND TIMING MARGINS</summary>
+  <summary>FOOTNOTE ON HOW OPEN-DRAIN I2C WORKS</summary>
   <div class="note-card-body">
     <div class="note-card-body-inner">
-      <p>I spent a good chunk of the night asking Codex how an electrical issue on I2C actually works physically. Basically, both the SMC and the CD3217 sit on the same copper trace (<code>SDA</code> for data, <code>SCL</code> for clock), and each chip has an internal MOSFET switch connecting that wire to ground. Meanwhile, a 1.5 k&Omega; pull-up resistor (<code>RD190</code> on SDA, <code>RD191</code> on SCL) ties the wire up to a 1.2V rail (<code>PP1V2_S2</code>) [<a href="#ref-5" class="cite-link">5</a>].</p>
-      <p>When both chips leave their switches open, the resistor charges the trace up to 1.2V (a binary 1). When either chip closes its MOSFET, it pulls the wire down to ~0V (a binary 0). Dropping the wire to zero is almost instant, while climbing back up to 1.2V depends on the RC time constant of the resistor and trace capacitance.</p>
-      <p>Two things can go wrong here. If one chip misses a clock pulse and leaves its MOSFET closed waiting for the next clock edge while the SMC waits for the wire to rise, you get a bus deadlock [<a href="#ref-4" class="cite-link">4</a>]. Or, if the rising edge is slightly too slow, both chips can sample the rising voltage right around their switching thresholds and disagree on whether a bit was 0 or 1, kicking off another 250 ms timeout until temperature or voltage drifts by a few nanoseconds.</p>
+      <p>I had Codex walk me through how an I2C failure actually looks electrically, since I wanted to understand what I'd be looking for on a scope. Both the SMC and the CD3217 sit on the same copper wire (<code>SDA</code> for data, <code>SCL</code> for clock), and each chip has its own internal MOSFET connecting that wire to ground. A 1.5 k&Omega; pull-up resistor (<code>RD190</code> on SDA, <code>RD191</code> on SCL) pulls the wire up to a 1.2V rail (<code>PP1V2_S2</code>) [<a href="#ref-5" class="cite-link">5</a>].</p>
+      <p>When both chips leave their MOSFETs open, the resistor charges the line up to 1.2V (a binary 1). When either chip closes its MOSFET, it pulls the wire down to ~0V (a binary 0). Pulling it low is quick, while charging it back up to 1.2V takes a little time because of the RC time constant of the resistor and the wire's capacitance.</p>
+      <p>So either one chip misses a clock edge and keeps holding the wire low while the SMC waits for it to go high (a bus deadlock [<a href="#ref-4" class="cite-link">4</a>]), or the rising edge is slightly too slow and the two chips sample the voltage right around their switching thresholds and disagree on whether it's a 0 or a 1.</p>
     </div>
   </div>
 </details>
 
-To actually see what was happening on the wire, I wanted to hook up my **Rigol DS1054Z** oscilloscope. Boardview sites wanted $25 for a 3-month subscription, so I tracked down a public `820-02098` boardview file instead. Codex decoded its 5,020 components, 19,159 pins, and 1,138 test points into an interactive HTML map.
+Since I already own a **Rigol DS1054Z** oscilloscope, I started thinking about probing `SDA` and `SCL` myself during a failure. Most schematic sites wanted $25 for a 3-month subscription just to download the `820-02098` boardview, so I found a free public copy instead and had Codex decode its 5,020 components, 19,159 pins, and 1,138 test points into an interactive HTML map.
 
-I took the bottom cover off the MacBook and snapped macro photos of the board. Codex matched the landmarks in my photo to **J5101**, an unused battery debug pad array on the exposed face of the board. All three signals (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and `UPC_SMC_I2C_INT_L`) sit right there in two neat columns of eight pads next to ground ring `PG0406`.
+I took the bottom cover off my MacBook and took some close-up photos of the logic board. Codex matched the layout in my photo to **J5101**, an unused battery debug pad array on the exposed side of the board. All three lines we cared about (`I2C_SMC_UPC_SDA`, `I2C_SMC_UPC_SCL`, and `UPC_SMC_I2C_INT_L`) were right next to each other in two vertical rows of eight tiny pads, right below a circular ground ring (`PG0406`).
 
-The catch is those pads have a **0.35 mm** center-to-center pitch. A normal handheld Rigol probe would immediately slip and short adjacent pins (one nearby gold pad carries a 3.8V rail), and in 1X mode the probe alone adds 50 pF of capacitance (roughly 63.5 ns of extra rise time on a 1.5 k&Omega; pull-up). So we spec'd out hands-free **Sensepeek PCBite SQ500** needle probes [<a href="#ref-6" class="cite-link">6</a>] (9 pF capacitance, 0.30 mm minimum angled spacing, leaving 56 micrometers of clearance between SDA and INT). Two probes and the XL magnetic baseplate came out to **$371**.
+The problem is those pads are only **0.35 mm** apart. These are the tiniest connections I've ever seen, and regular handheld Rigol probes would immediately slip and short adjacent pins (plus one gold pad right underneath is a 3.8V rail). On top of that, a normal probe in 1X mode adds 50 pF of capacitance, which adds about 63.5 ns of rise time on a 1.5 k&Omega; pull-up and could change the exact timing behavior we were trying to measure. So we looked up hands-free **Sensepeek PCBite SQ500** needle probes [<a href="#ref-6" class="cite-link">6</a>] (9 pF capacitance, 0.30 mm minimum angled spacing). Two SQ500 probes plus the XL magnetic baseplate came out to **$371**.
 
 <br>
 
-## The screw
+## The loose screw
 
-Right before buying $371 worth of probe arms, I noticed something while the bottom case was still off from taking those board photos.
+While I already had the bottom cover off from taking those photos of the board, I noticed one of the big screws near the fans was completely unscrewed and had fallen off. It's one of the ones with a little gold ring on the board where the screw goes in.
 
-One of the big **T5 logic board mounting screws** near the fans, the one that threads into a little gold ring on the board, was completely unscrewed and sitting loose.
+Around **9:30 PM** on December 14, I screwed it back in and put the bottom cover back on.
 
-According to Apple's official 14-inch MacBook Pro repair manual [<a href="#ref-7" class="cite-link">7</a>], it's one of four T5 logic board screws (Apple part `923-07039`), specifically the lower-right one in their diagram. Around **9:30 PM** on December 14, I screwed it back down and put the bottom cover back on.
+When I sent Codex a circled photo of it the next morning, it matched the screw in Apple's official 14-inch MacBook Pro repair manual [<a href="#ref-7" class="cite-link">7</a>]. It's one of the four **T5 logic board mounting screws** (Apple part `923-07039`), specifically the lower-right one in Apple's diagram.
 
-The next morning, I asked Codex to check the logs.
+Then I had Codex check the logs from 9:30 PM through the morning.
 
 <div class="table-wrapper">
 <table class="bloat-table">
@@ -261,23 +262,22 @@ The next morning, I asked Codex to check the logs.
 </table>
 </div>
 
-At 7:23:16.647 AM, port 3 saw the charger. By 7:23:16.878 AM (231 milliseconds later), the Mac accepted AC power and charged smoothly from 31% right up to my 80% limit at an average of 62.8W. At 9:12 AM, a second plug-in took 315 milliseconds and pulled 62.4W. All four `PortControllerI2cErrCount` counters sat completely frozen at `616 / 594 / 599 / 518` from 9:13 PM the night before through the morning.
+Zero errors. At 7:23:16.647 AM, port 3 detected the charger, and 231 milliseconds later the Mac accepted AC power and charged straight from 31% to my 80% limit at an average of 62.8W. A second plug-in at 9:12 AM took 315 milliseconds and pulled 62.4W. All four `PortControllerI2cErrCount` counters hadn't moved at all since 9:13 PM the night before (`616 / 594 / 599 / 518`).
 
-How could a single loose mounting screw cause a nine-month charging nightmare that survived a logic board replacement? Three mechanisms make a lot of sense:
-
-1. That exposed gold ring under the screw is a conductive mounting pad. Without the screw clamping the board down to the chassis, the ground return path or EMI shielding around that corner of the board can get flaky.
-2. Without that T5 fastener holding the corner flat, board flex can push a marginal solder joint or board-to-board connection slightly out of contact. Remember that July 11 Apple intake note where they already found an improperly seated, extremely loose Touch ID board from an earlier repair? If screws weren't torqued down properly (or backed out over time), the replacement board could easily run into the exact same physical issue.
-3. A loose metal screw sitting free inside the case can intermittently touch components or disturb nearby rails. Components tied to our `PP1V2_S2` 1.2V I2C pull-up supply sit roughly 11 mm away from that exact screw hole.
+Could one loose logic board screw actually cause all of this? It makes a decent amount of sense for a few reasons:
+- That exposed gold ring around the screw hole is a conductive mounting pad, so without the screw tightened down, grounding or shielding around that part of the board might not be solid.
+- Without that fastener holding that corner of the logic board down, a little bit of board flex could mess with a marginal solder joint or connector. Given that Apple's July 11 intake notes already mentioned an extremely loose Touch ID board from an earlier repair, a loose logic board screw isn't hard to believe.
+- If a loose metal screw is sitting free inside the case, it can touch things it shouldn't. In the boardview, components on our `PP1V2_S2` 1.2V I2C pull-up rail are only about 11 mm away from that screw hole.
 
 <br>
 
 ## Where things stand
 
-To be fair, it's only been since last night. We have about half a day of uptime and two clean morning charging sessions, so I'm still going to watch those four `PortControllerI2cErrCount` numbers over the next few days before I call it permanently solved.
+To be fair, it's only been since last night. Most of that time was overnight on battery, and we've only had two charging sessions this morning. So I'm going to keep an eye on those four `PortControllerI2cErrCount` counters over the next few days to see if they actually stay at zero through normal use, sleep cycles, and reboots.
 
-For now, though, I'm holding off on buying the $371 oscilloscope probes.
+Either way, I'm definitely holding off on spending $371 on oscilloscope probes for now.
 
-Looking back, it's pretty funny how convinced I was that some leftover daemon in my Time Machine backup was sabotaging my MacBook. I wiped four utility apps, ran cleanup scripts in macOS Recovery twice, updated the OS, and learned way more about open-drain MOSFET pull-ups than I ever expected to, and the fix might have just been tightening one screw Apple left loose.
+I went into this 100% sure some leftover app in my Time Machine backup was breaking my Mac, deleted four utilities, booted into Recovery three times, updated macOS, and learned way more about I2C pull-ups than I planned to. And in the end, it looks like it might have just been a single loose screw.
 
 <br>
 
