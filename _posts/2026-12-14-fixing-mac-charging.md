@@ -207,10 +207,12 @@ While I won't pretend to be an expert in electrical engineering, I think I can s
 
 
 <details class="note-card">
-  <summary>FOOTNOTE ON HOW OPEN-DRAIN I2C WORKS</summary>
+  <summary>FOOTNOTE ON HOW OPEN-DRAIN I2C WORKS (AI SLOP WARNING)</summary>
   <div class="note-card-body">
     <div class="note-card-body-inner">
-      <p>I had Codex walk me through how an I2C failure actually looks electrically, since I wanted to understand what I'd be looking for on a scope. Both the SMC and the CD3217 sit on the same copper wire (<code>SDA</code> for data, <code>SCL</code> for clock), and each chip has its own internal MOSFET connecting that wire to ground. A 1.5 k&Omega; pull-up resistor (<code>RD190</code> on SDA, <code>RD191</code> on SCL) pulls the wire up to a 1.2V rail (<code>PP1V2_S2</code>) [<a href="#ref-5" class="cite-link">5</a>].</p>
+      <p>I had Codex walk me through how an I2C failure looks electrically, since I wanted to understand what I'd be looking for on a scope. The below is AI slop so take with grain of salt:
+      
+      Both the SMC and the CD3217 sit on the same copper wire (<code>SDA</code> for data, <code>SCL</code> for clock), and each chip has its own internal MOSFET connecting that wire to ground. A 1.5 k&Omega; pull-up resistor (<code>RD190</code> on SDA, <code>RD191</code> on SCL) pulls the wire up to a 1.2V rail (<code>PP1V2_S2</code>) [<a href="#ref-5" class="cite-link">5</a>].</p>
       <p>When both chips leave their MOSFETs open, the resistor charges the line up to 1.2V (a binary 1). When either chip closes its MOSFET, it pulls the wire down to ~0V (a binary 0). Pulling it low is quick, while charging it back up to 1.2V takes a little time because of the RC time constant of the resistor and the wire's capacitance.</p>
       <p>So either one chip misses a clock edge and keeps holding the wire low while the SMC waits for it to go high (a bus deadlock [<a href="#ref-4" class="cite-link">4</a>]), or the rising edge is slightly too slow and the two chips sample the voltage right around their switching thresholds and disagree on whether it's a 0 or a 1.</p>
     </div>
@@ -227,7 +229,7 @@ I took the bottom cover off my MacBook and took some close-up photos of the logi
   </figure>
   <figure class="board-photo-item">
     <img src="/assets/images/2026-12-14-fixing-mac-charging/j5101-closeup.jpg" alt="Zoomed-in close-up of the J5101 debug pads next to the circular ground ring" />
-    <figcaption>Zoomed in on those two rows of eight pads (SDA, SCL, and INT) next to the ground ring.</figcaption>
+    <figcaption>Zoomed in view of the test pads. How on earth does apple expect someone to test this</figcaption>
   </figure>
 </div>
 
