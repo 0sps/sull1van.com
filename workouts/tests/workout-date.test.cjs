@@ -73,31 +73,19 @@ test('invalid dates and nonexistent DST times are rejected', () => {
 });
 
 test('editing workout dates reorders recent and season history and removes pre-season entries', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../js/workout-app.js'), 'utf8');
-    const functionSource = source.slice(source.indexOf('function upsertRecordHistoryLog('), source.indexOf('function removeRecordHistoryLog('));
-    const context = vm.createContext({ assert });
-    vm.runInContext(`
-        const activeSeason = { startDate: '2026-09-01' };
-        const workoutLogs = [
-            { id: 'a', date: '2026-10-06T12:00:00.000Z' },
-            { id: 'b', date: '2026-10-05T12:00:00.000Z' }
-        ];
-        const recordHistoryLogs = JSON.parse(JSON.stringify(workoutLogs));
-        const compareLogIds = (a, b) => String(a) === String(b);
-        ${functionSource}
-        workoutLogs[0].date = '2026-10-04T12:00:00.000Z';
-        upsertRecordHistoryLog(workoutLogs[0]);
-        assert.equal(workoutLogs[0].id, 'b');
-        assert.equal(recordHistoryLogs[0].id, 'b');
-        workoutLogs[1].date = '2026-08-15T12:00:00.000Z';
-        upsertRecordHistoryLog(workoutLogs[1]);
-        assert.equal(recordHistoryLogs.length, 1);
-        assert.equal(recordHistoryLogs[0].id, 'b');
-        workoutLogs[1].date = '2026-10-07T12:00:00.000Z';
-        upsertRecordHistoryLog(workoutLogs[1]);
-        assert.equal(recordHistoryLogs[0].id, 'a');
-        assert.equal(workoutLogs[0].id, 'a');
-    `, context);
+    const { withSeasonLog } = require('../js/workout-history.js');
+    const start = '2026-09-01';
+    const original = [
+        { id: 'a', date: '2026-10-06T12:00:00.000Z' },
+        { id: 'b', date: '2026-10-05T12:00:00.000Z' }
+    ];
+    const edited = withSeasonLog(original, { id: 'a', date: '2026-10-04T12:00:00.000Z' }, start);
+    assert.deepEqual(edited.map(log => log.id), ['b', 'a']);
+    assert.equal(original[0].id, 'a');
+    const outside = withSeasonLog(edited, { id: 'a', date: '2026-08-15T12:00:00.000Z' }, start);
+    assert.deepEqual(outside.map(log => log.id), ['b']);
+    const restored = withSeasonLog(outside, { id: 'a', date: '2026-10-07T12:00:00.000Z' }, start);
+    assert.deepEqual(restored.map(log => log.id), ['a', 'b']);
 });
 
 test('main workout editor saves the selected date without changing identity or lifts', async () => {

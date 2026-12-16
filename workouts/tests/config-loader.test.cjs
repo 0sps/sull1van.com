@@ -29,19 +29,25 @@ function harness(page, { seed, remote = null, retryRemote = null, cached = null,
                     remote = retryRemote;
                 }
                 return operation({ get: async () => snapshot(), set: (ref, data) => writes.push({ ref, data: clone(data) }) });
+            },
+            localStorage: {
+                getItem: key => {
+                    if (!cached) return null;
+                    return JSON.stringify({ data: cached.data, cachedAt: cached.isFresh ? Date.now() : 0 });
+                },
+                setItem: (key, value) => cacheWrites.push(JSON.parse(value).data)
+            },
+            fetch: async () => {
+                calls.push('seed');
+                if (seedError) throw new Error('seed unavailable');
+                return { ok: true, json: () => clone(seed) };
             }
-        },
-        readCachedUserConfig: () => clone(cached),
-        writeCachedUserConfig: (id, data) => cacheWrites.push(clone(data)),
-        fetchSeedConfig: async () => { calls.push('seed'); if (seedError) throw new Error('seed unavailable'); return clone(seed); }
+        }
     });
     vm.runInContext(loaderSource, context);
-    const html = fs.readFileSync(path.join(__dirname, '..', page === 'app' ? 'js/workout-app.js' : 'progression.html'), 'utf8');
-    const start = html.indexOf(page === 'app' ? 'function assertUserConfigFirebaseReady(' : '        const configLoader =');
-    const end = html.indexOf(page === 'app' ? 'const CONFIG_SYNC_TARGETS =' : 'function normalizeActiveSeason(', start);
-    assert.ok(start >= 0 && end > start);
-    vm.runInContext(html.slice(start, end), context);
-    return { context, writes, cacheWrites, calls, load: (id, file, options) => context.loadUserConfig(id, file, options) };
+    const api = context.window.WorkoutConfigLoader;
+    const loader = api.forPage({ allowUnversionedCacheOnSeedFailure: page === 'app' });
+    return { context, writes, cacheWrites, calls, ...loader };
 }
 
 for (const page of ['app', 'progression']) {
@@ -133,7 +139,49 @@ test('transaction retry preserves a newer server plan that arrived during seedin
 
 test('app explicit overwrite still uses the shared revision preparation helper', () => {
     const h = harness('app');
-    const prepare = vm.runInContext('prepareBundledConfigWrite', h.context);
+    const prepare = h.context.window.WorkoutConfigLoader.prepareBundledConfigWrite;
     assert.equal(prepare('trainingPlan', { name: 'seed' }, { revision: 8 }).revision, 9);
     assert.deepEqual(clone(prepare('progressionPlan', { name: 'seed' }, { revision: 8 })), { name: 'seed' });
+});
+
+test('editor confirms the version on the server before permitting changes', async () => {
+    const seed = { lastGeneratedAt: '2026-11-05' };
+    const remote = { lastGeneratedAt: '2026-11-06', revision: 7 };
+    const h = harness('editor', { seed, remote, cached: { data: seed, isFresh: true } });
+    assert.deepEqual(clone(await h.loadForEditor()), { data: remote, writable: true });
+    assert.deepEqual(h.calls, ['seed', 'transaction']);
+    assert.deepEqual(h.writes, []);
+    const newer = harness('editor', { seed: { lastGeneratedAt: '2026-11-07' }, remote });
+    const result = await newer.loadForEditor();
+    assert.equal(result.writable, true);
+    assert.equal(result.data.revision, 8);
+    assert.deepEqual(newer.cacheWrites, [clone(result.data)]);
+});
+
+test('editor keeps a cached copy read-only on seed or transaction failure', async () => {
+    const seed = { lastGeneratedAt: '2026-11-05' };
+    for (const opts of [{ seedError: true }, { serverError: true }]) {
+        const h = harness('editor', { ...opts, seed, cached: { data: seed, isFresh: true } });
+        const result = await h.loadForEditor();
+        assert.equal(result.writable, false);
+        assert.deepEqual(clone(result.data), seed);
+        assert.deepEqual(h.cacheWrites, []);
+        await assert.rejects(harness('editor', { ...opts, seed }).loadForEditor(), /Saving is disabled/);
+    }
+});
+
+test('shared cache validates, normalizes the email key and expires after seven days', () => {
+    const { window } = harness('app').context;
+    window.currentUser.email = '  Owner@EXAMPLE.COM ';
+    const storage = new Map();
+    window.localStorage = { getItem: key => storage.get(key), setItem: (key, val) => storage.set(key, val) };
+    const api = window.WorkoutConfigLoader;
+    api.writeCachedUserConfig('activeSeason', { value: 7 });
+    const key = 'seans-log:user-config:owner@example.com:activeSeason:v1';
+    assert.equal(storage.has(key), true);
+    assert.equal(api.readCachedUserConfig('activeSeason').isFresh, true);
+    storage.set(key, JSON.stringify({ data: {}, cachedAt: Date.now() - 7 * 86400000 }));
+    assert.equal(api.readCachedUserConfig('activeSeason').isFresh, false);
+    storage.set(key, '{');
+    assert.equal(api.readCachedUserConfig('activeSeason'), null);
 });

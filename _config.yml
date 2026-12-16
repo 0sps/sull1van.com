@@ -24,6 +24,8 @@ exclude:
   - Gemfile.lock
   - node_modules
   - vendor
+  - workouts/tests
+  - workouts/archivedStuff
 
 # Plugins
 plugins:

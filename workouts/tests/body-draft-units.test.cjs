@@ -52,3 +52,16 @@ test('repeated unit round trips preserve measurement precision', () => {
     for (let i = 0; i < 20; i++) { c.setUnits('metric'); c.setUnits('imperial'); }
     near(el('mRightWrist').value, 7.25);
 });
+
+test('all metric definitions supply the original examples in both unit systems', () => {
+    const { context: c, element: el } = harness();
+    const inputs = ['mWeight', 'mHeight', 'mRightWrist', 'mWaist', 'mLeftBicep', 'mRightBicep', 'mChest', 'mLeftCalf', 'mRightCalf'];
+    const placeholders = () => inputs.map(id => el(id).placeholder);
+    const examples = values => values.map(value => 'e.g. ' + value);
+    const imperial = examples([185, 72, 7.25, 33, 15.5, 15.75, 42, 15, 15.25]);
+    assert.deepEqual(placeholders(), imperial);
+    c.setUnits('metric');
+    assert.deepEqual(placeholders(), examples([84, 183, 18.4, 84, 39, 40, 107, 38, 39]));
+    c.setUnits('imperial');
+    assert.deepEqual(placeholders(), imperial);
+});

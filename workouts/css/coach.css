@@ -101,7 +101,6 @@
 .coach-set-row[data-state="missing"] .coach-rep-track { border: 1px dashed var(--text-secondary); }
 .coach-rep-marker { position: absolute; left: var(--rep-marker); top: -3px; bottom: -3px; border-left: 2px solid var(--text-primary); }
 .coach-set-note, .coach-chart-note { color: var(--text-secondary); font-size: 0.9rem; line-height: 1.6; }
-#trainingPlanModal .training-plan-chart-card { padding: 0; border: 0; background: transparent; margin-top: 16px; }
 #trainingPlanModal .training-plan-chart-actual { stroke: var(--coach); }
 #trainingPlanModal .training-plan-chart-dot { fill: var(--coach); }
 #trainingPlanModal .training-plan-legend .actual::before { background: var(--coach); }

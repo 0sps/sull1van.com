@@ -403,91 +403,12 @@
         <div class="pr-toast-note" id="prToastNote"></div>
     </div>
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
-        import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, getDocFromServer, collection, doc, getDoc, getDocs, setDoc, query, where, orderBy, limit, startAfter, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
-        const firebaseConfig = {
-            apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
-            authDomain: window.location.hostname === 'sull1van.com' ? 'sull1van.com' : 'workout-c7be0.firebaseapp.com',
-            projectId: "workout-c7be0",
-            storageBucket: "workout-c7be0.firebasestorage.app",
-            messagingSenderId: "625595909146",
-            appId: "1:625595909146:web:c9808282e5a4c3ad0cbda3"
-        };
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
-        const ADMIN_NAV_EMAIL = 'sspsful@gmail.com';
-        function getUserEmailKey(user) {
-            return (user?.email || '').trim().toLowerCase();
-        }
-        function updateAdminNav(user) {
-            const isAdmin = getUserEmailKey(user) === ADMIN_NAV_EMAIL;
-            document.querySelectorAll('[data-admin-only]').forEach((element) => {
-                element.hidden = !isAdmin;
-            });
-        }
-        async function ensureUserProfile(user) {
-            const email = getUserEmailKey(user);
-            if (!email) throw new Error('Authenticated user is missing an email address.');
-            await setDoc(window.firebaseDoc(db, 'users', email), {
-                email,
-                displayName: user.displayName || '',
-                photoURL: user.photoURL || '',
-                lastLoginAt: new Date().toISOString()
-            }, { merge: true });
-        }
-        // Make Firebase functions available globally
-        window.firebaseDb = db;
-        window.firebaseDoc = doc;
-        window.firebaseGetDoc = getDoc;
-        window.firebaseGetDocs = getDocs;
-        window.firebaseSetDoc = setDoc;
-        window.firebaseRunTransaction = runTransaction;
-        window.firebaseQuery = query;
-        window.firebaseWhere = where;
-        window.firebaseOrderBy = orderBy;
-        window.firebaseLimit = limit;
-        window.firebaseStartAfter = startAfter;
-        window.getWorkoutCollectionRef = function () {
-            return collection(db, 'users', getUserEmailKey(window.currentUser), 'workouts');
-        };
-        window.getWorkoutDocRef = function (logId) {
-            return doc(db, 'users', getUserEmailKey(window.currentUser), 'workouts', logId.toString());
-        };
-        // Per-user editable config lives alongside workout logs under config docs.
-        // The global exercise catalog lives outside user configuration.
-        window.getUserConfigDocRef = function (configId) {
-            return doc(db, 'users', getUserEmailKey(window.currentUser), 'config', configId);
-        };
-        // Check auth state
-        onAuthStateChanged(auth, async (user) => {
-            if (user) {
-                if (getUserEmailKey(user) !== ADMIN_NAV_EMAIL || !user.emailVerified) {
-                    await signOut(auth);
-                    window.location.href = 'index.html?unauthorized=1';
-                    return;
-                }
-                document.getElementById('userEmail').textContent = user.email || '';
-                document.getElementById('userAvatar').src = user.photoURL || '';
-                window.currentUser = user;
-                updateAdminNav(user);
-                ensureUserProfile(user).catch((error) => {
-                    console.warn('Could not update user profile metadata:', error);
-                });
-                window.firebaseReady = true;
-                if (window.onFirebaseReady) window.onFirebaseReady();
-            } else {
-                updateAdminNav(null);
-                console.log("No user session found, redirecting to login.");
-                window.location.href = 'index.html';
-            }
+        import { startWorkoutPage } from './js/workout-firebase.js';
+        startWorkoutPage(() => {
+            document.querySelectorAll('[data-admin-only]').forEach(element => { element.hidden = false; });
+            window.firebaseReady = true;
+            window.onFirebaseReady?.();
         });
-        window.logout = async function () {
-            await signOut(auth);
-            window.location.href = 'index.html';
-        }
     </script>
     <script src="js/config.js"></script>
     <script src="js/config-loader.js"></script>

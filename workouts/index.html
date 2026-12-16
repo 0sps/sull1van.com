@@ -11,10 +11,7 @@
     <style>
         :root {
             --bg-primary: #0a0a0b;
-            --bg-secondary: #111113;
             --accent-primary: #ff3d00;
-            --accent-secondary: #ff6d3d;
-            --accent-glow: rgba(255, 61, 0, 0.3);
             --text-primary: #ffffff;
             --text-muted: #606065;
             --border: #2a2a2d;
@@ -208,26 +205,9 @@
     </div>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
-        import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-
-        const firebaseConfig = {
-            apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
-            authDomain: window.location.hostname === 'sull1van.com' ? 'sull1van.com' : 'workout-c7be0.firebaseapp.com',
-            projectId: "workout-c7be0",
-            storageBucket: "workout-c7be0.firebasestorage.app",
-            messagingSenderId: "625595909146",
-            appId: "1:625595909146:web:c9808282e5a4c3ad0cbda3"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
+        import { auth, isOwner, onAuthStateChanged, signOut } from './js/workout-auth.js';
+        import { signInWithPopup, GoogleAuthProvider } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
         const provider = new GoogleAuthProvider();
-        const OWNER_EMAIL = 'sspsful@gmail.com';
-
-        function isOwner(user) {
-            return (user?.email || '').trim().toLowerCase() === OWNER_EMAIL && user.emailVerified;
-        }
 
         function getRedirectTarget() {
             const redirect = new URLSearchParams(window.location.search).get('redirect');

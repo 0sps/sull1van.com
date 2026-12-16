@@ -67,7 +67,7 @@ test('a 60-workout render builds one season snapshot and both charts reuse the c
     `, context);
     assert.equal(snapshots, 1);
     assert.equal(timelines, 1);
-    assert.equal(historyReads, 2, 'one history read for the snapshot and one for this lift');
+    assert.equal(historyReads, 1, 'one season index serves the snapshot and all lifts');
     assert.ok(bestSetCalls >= 60);
     const charts = elements.get('chartContainer').innerHTML;
     assert.equal((charts.match(/class="chart-point"/g) || []).length, 120);

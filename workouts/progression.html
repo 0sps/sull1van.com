@@ -18,7 +18,6 @@
             --bg-secondary: #111113;
             --bg-tertiary: #1a1a1d;
             --accent-primary: #ff3d00;
-            --accent-secondary: #ff6d3d;
             --accent-glow: rgba(255, 61, 0, 0.3);
             --text-primary: #ffffff;
             --text-secondary: #a0a0a5;
@@ -26,22 +25,10 @@
             --success: #00ff88;
             --coach: #3fffd3;
             --coach-soft: rgba(63, 255, 211, 0.14);
-            --coach-glow: rgba(0, 255, 136, 0.22);
             --warning: #ffbb00;
             --danger: #ff5d8f;
             --border: #2a2a2d;
             --gradient-fire: linear-gradient(135deg, #ff3d00 0%, #ff6d3d 50%, #ffbb00 100%);
-            --gradient-coach: linear-gradient(135deg, #00ff88 0%, #3fffd3 56%, #b0ffee 100%);
-        }
-
-        .bg-pattern {
-            position: fixed;
-            inset: 0;
-            background:
-                radial-gradient(ellipse at 20% 20%, rgba(255, 61, 0, 0.08), transparent 50%),
-                radial-gradient(ellipse at 80% 80%, rgba(255, 109, 61, 0.05), transparent 50%);
-            pointer-events: none;
-            z-index: 0;
         }
 
         .loading-overlay {
@@ -635,7 +622,6 @@
         <div class="loading-spinner"></div>
         <p class="loading-text">Loading progression...</p>
     </div>
-    <div class="bg-pattern"></div>
     <div class="container">
         <header>
             <div class="logo">
@@ -774,83 +760,9 @@
     </div>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
-        import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, getDocFromServer, collection, doc, getDoc, getDocs, setDoc, query, where, orderBy, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
-
-        const firebaseConfig = {
-            apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
-            authDomain: window.location.hostname === 'sull1van.com' ? 'sull1van.com' : 'workout-c7be0.firebaseapp.com',
-            projectId: "workout-c7be0",
-            storageBucket: "workout-c7be0.firebasestorage.app",
-            messagingSenderId: "625595909146",
-            appId: "1:625595909146:web:c9808282e5a4c3ad0cbda3"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
-        const OWNER_EMAIL = 'sspsful@gmail.com';
-
-        function getUserEmailKey(user) {
-            return (user?.email || '').trim().toLowerCase();
-        }
-
-        async function ensureUserProfile(user) {
-            const email = getUserEmailKey(user);
-            if (!email) throw new Error('Authenticated user is missing an email address.');
-            await setDoc(doc(db, 'users', email), {
-                email,
-                displayName: user.displayName || '',
-                photoURL: user.photoURL || '',
-                lastLoginAt: new Date().toISOString()
-            }, { merge: true });
-        }
-
-        window.firebaseDb = db;
-        window.firebaseCollection = collection;
-        window.firebaseDoc = doc;
-        window.firebaseGetDoc = getDoc;
-        window.firebaseGetDocs = getDocs;
-        window.firebaseSetDoc = setDoc;
-        window.firebaseRunTransaction = runTransaction;
-        window.firebaseQuery = query;
-        window.firebaseWhere = where;
-        window.firebaseOrderBy = orderBy;
-        window.firebaseSignOut = signOut;
-        window.getWorkoutCollectionRef = function () {
-            return collection(db, 'users', getUserEmailKey(window.currentUser), 'workouts');
-        };
-        // Shared user config docs used by the main app and editor. The exercise
-        // catalog has a separate global Firestore collection.
-        window.getUserConfigDocRef = function (configId) {
-            return doc(db, 'users', getUserEmailKey(window.currentUser), 'config', configId);
-        };
-
-        onAuthStateChanged(auth, async (user) => {
-            if (user) {
-                if (getUserEmailKey(user) !== OWNER_EMAIL || !user.emailVerified) {
-                    await signOut(auth);
-                    window.location.href = 'index.html?unauthorized=1';
-                    return;
-                }
-                document.getElementById('userEmail').textContent = user.email || '';
-                document.getElementById('userAvatar').src = user.photoURL || '';
-                window.currentUser = user;
-                ensureUserProfile(user).catch((error) => {
-                    console.warn('Could not update user profile metadata:', error);
-                });
-                init();
-            } else {
-                window.location.href = 'index.html?redirect=progression.html';
-            }
-        });
-
-        window.logout = async function () {
-            await signOut(auth);
-            window.location.href = 'index.html';
-        };
+        import { startWorkoutPage } from './js/workout-firebase.js';
+        import { loadSeasonLogs } from './js/workout-history.js';
+        startWorkoutPage(() => init(loadSeasonLogs), { redirect: 'progression.html' });
     </script>
 
     <script src="js/config.js"></script>
@@ -869,7 +781,6 @@
         let selectedExerciseId = null;
         let initStarted = false;
         const MONTH_CODES = Object.freeze(['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
-        const CONFIG_CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // Refresh Firebase config weekly.
 
         const recordTracker = window.WorkoutRecords?.create
             ? window.WorkoutRecords.create({
@@ -1101,18 +1012,18 @@
             }));
         }
 
-        function buildLiftRows(workoutAdvice) {
+        function buildLiftRows(workoutAdvice, season) {
             // Entries start with today's schedule, so the first occurrence of each
             // scheduled lift uses the same prescription as the coach brief.
             const today = new Map(workoutAdvice.map(advice => [advice.exerciseId, advice]));
             liftRows = getTrainingPlanEntries().map(entry => {
-                const recommendation = today.get(entry.id) || coach.buildCoachRecommendation(entry.id, entry);
+                const recommendation = today.get(entry.id) || coach.buildCoachRecommendation(entry.id, entry, season);
                 const coachConfig = recommendation.coachConfig;
                 const sessions = recommendation.sessions;
                 // A coach override can project the same lift to a different rep target.
                 const baselineSession = recommendation.repRange.max === entry.repRange.max
                     ? recommendation.baselineSession
-                    : coach.getBaselineProgressionSession(entry.id, entry.repRange);
+                    : coach.getBaselineProgressionSession(recommendation, entry.repRange);
                 const baselineKg = baselineSession?.representativeWeightKg ?? null;
                 const goalIncreaseKg = getGoalIncreaseKg(entry.planExercise);
                 const goalKg = Number.isFinite(baselineKg) && goalIncreaseKg > 0 ? baselineKg + goalIncreaseKg : null;
@@ -1159,10 +1070,11 @@
             return row.exercise?.name || row.planExercise.name || row.id;
         }
 
-        function getSharedSeasonSnapshot() {
+        function getSharedSeasonSnapshot(season) {
             const todayWorkoutKey = trainingPlanData.schedule?.[WorkoutDate.getScheduleDayIndex(trainingPlanData)];
             const todayWorkout = trainingPlanData.workouts?.[todayWorkoutKey];
             return coach.getSeasonSnapshot({
+                season,
                 plannedExercises: todayWorkout?.exercises || [],
                 prWindowDays: 14,
                 activityWindowDays: 7
@@ -1170,12 +1082,8 @@
         }
 
         function renderHero(snapshot) {
-            const start = getProgressionStartDate();
+            const { seasonStart: start, seasonDay, week } = snapshot;
             const now = new Date();
-            const dayMs = 24 * 60 * 60 * 1000;
-            const elapsedDays = Math.max(0, Math.floor((startOfLocalDay(now) - startOfLocalDay(start)) / dayMs));
-            const seasonDay = elapsedDays + 1;
-            const week = snapshot.week;
             const seasonRecordCount = snapshot.timeline.reduce((sum, event) => sum + event.records.length, 0);
             const latestWorkout = snapshot.latestWorkout;
             const activeRecently = snapshot.activeRecently;
@@ -1612,63 +1520,12 @@
                 </svg>`;
         }
 
-        function getUserConfigCacheKey(configId) {
-            const email = (window.currentUser?.email || '').trim().toLowerCase();
-            return `seans-log:user-config:${email}:${configId}:v1`;
-        }
-
-        function readCachedUserConfig(configId) {
-            try {
-                const raw = localStorage.getItem(getUserConfigCacheKey(configId));
-                if (!raw) return null;
-                const cached = JSON.parse(raw);
-                if (!cached || typeof cached.cachedAt !== 'number' || cached.data === undefined) return null;
-                return {
-                    data: cached.data,
-                    isFresh: Date.now() - cached.cachedAt < CONFIG_CACHE_TTL
-                };
-            } catch (error) {
-                console.warn(`Ignoring invalid cached config for ${configId}:`, error);
-                return null;
-            }
-        }
-
-        function writeCachedUserConfig(configId, data) {
-            try {
-                localStorage.setItem(getUserConfigCacheKey(configId), JSON.stringify({
-                    cachedAt: Date.now(),
-                    data
-                }));
-            } catch (error) {
-                console.warn(`Could not cache config for ${configId}:`, error);
-            }
-        }
-
-        async function fetchSeedConfig(jsonPath) {
-            const response = await fetch(jsonPath);
-            if (!response.ok) throw new Error(`Failed to load ${jsonPath}: HTTP ${response.status}`);
-            return response.json();
-        }
-
-        const configLoader = window.WorkoutConfigLoader.create({
-            readCache: readCachedUserConfig, writeCache: writeCachedUserConfig, fetchSeed: fetchSeedConfig,
-            getRef: configId => window.getUserConfigDocRef(configId),
-            getDoc: ref => window.firebaseGetDoc(ref), setDoc: (ref, data) => window.firebaseSetDoc(ref, data),
-            runTransaction: operation => window.firebaseRunTransaction(window.firebaseDb, operation)
-        });
-        function loadUserConfig(configId, jsonPath) {
-            return configLoader.load(configId, jsonPath);
-        }
-
-        function normalizeActiveSeason(data) {
-            const startDate = typeof data?.startDate === 'string' ? data.startDate : '';
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return null;
-            return { ...data, id: data.id || `season-${startDate}`, name: data.name || 'Current Season', startDate };
-        }
+        const { readCachedUserConfig, writeCachedUserConfig } = window.WorkoutConfigLoader;
+        const { load: loadUserConfig } = window.WorkoutConfigLoader.forPage();
 
         async function loadActiveSeason() {
             const cached = readCachedUserConfig('activeSeason');
-            const cachedSeason = normalizeActiveSeason(cached?.data);
+            const cachedSeason = WorkoutDate.normalizeActiveSeason(cached?.data);
             let snapshot;
 
             try {
@@ -1679,29 +1536,16 @@
             }
 
             if (!snapshot.exists()) throw new Error('Choose a season start date in the workout app first.');
-            const season = normalizeActiveSeason(snapshot.data());
+            const season = WorkoutDate.normalizeActiveSeason(snapshot.data());
             if (!season) throw new Error('The saved active season is invalid.');
             writeCachedUserConfig('activeSeason', season);
             return season;
         }
 
-        async function loadWorkoutLogs() {
-            setSyncStatus('syncing');
-            const seasonStartIso = new Date(`${activeSeason.startDate}T00:00:00`).toISOString();
-            const q = window.firebaseQuery(
-                window.getWorkoutCollectionRef(),
-                window.firebaseWhere('date', '>=', seasonStartIso),
-                window.firebaseOrderBy('date', 'desc')
-            );
-            const snapshot = await window.firebaseGetDocs(q);
-            workoutLogs = [];
-            snapshot.forEach(doc => workoutLogs.push({ id: doc.id, ...doc.data() }));
-            setSyncStatus('synced');
-        }
-
         function renderAll() {
-            const snapshot = getSharedSeasonSnapshot();
-            buildLiftRows(snapshot.workoutAdvice);
+            const season = coach.createSeason();
+            const snapshot = getSharedSeasonSnapshot(season);
+            buildLiftRows(snapshot.workoutAdvice, season);
             renderHero(snapshot);
             renderSummary(snapshot);
             renderLiftTable();
@@ -1714,7 +1558,7 @@
             if (document.getElementById('loadingOverlay').style.display === 'none') renderAll();
         });
 
-        async function init() {
+        async function init(loadSeasonLogs) {
             initStarted = true;
             try {
                 [, trainingPlanData, progressionPlanData, activeSeason] = await Promise.all([
@@ -1723,7 +1567,9 @@
                     loadUserConfig('progressionPlan', 'progression-plan.json'),
                     loadActiveSeason()
                 ]);
-                await loadWorkoutLogs();
+                setSyncStatus('syncing');
+                workoutLogs = await loadSeasonLogs(window, activeSeason.startDate);
+                setSyncStatus('synced');
                 renderAll();
                 document.getElementById('loadingOverlay').style.display = 'none';
             } catch (error) {

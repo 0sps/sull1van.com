@@ -1594,12 +1594,6 @@ header {
     overflow-y: auto;
 }
 
-#trainingPlanModal .modal {
-    width: min(720px, calc(100vw - 24px));
-    max-width: calc(100vw - 24px);
-    overflow-x: hidden;
-}
-
 .modal-title {
     font-family: 'Bebas Neue', sans-serif;
     font-size: 1.8rem;
@@ -1857,12 +1851,6 @@ header {
     fill: none;
     stroke: rgba(255, 255, 255, 0.7);
     stroke-width: 2.5;
-}
-
-.training-plan-chart-label {
-    fill: var(--text-muted);
-    font-size: 10px;
-    font-family: Arial, sans-serif;
 }
 
 .training-plan-chart-empty {

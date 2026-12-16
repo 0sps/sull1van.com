@@ -44,11 +44,11 @@ Each full dashboard render builds one season snapshot. The season total counts r
 
 ## Loading and verification
 
-Both pages supply their full loaded season history, exercise metadata, season start, plan, and unit/date helpers. The app reads additional season documents when its initial workout window does not cover the season. A failed initial or continuation read blocks workout initialization and offers Retry so incomplete history cannot produce coach recommendations or PRs. Workout saves reject future timestamps, and the PR tracker excludes any future-dated historical records.
+Both pages supply their full loaded season history, exercise metadata, season start, plan, and unit/date helpers. The app queries the complete season on startup and whenever its start date changes. A failed initial read blocks workout initialization and offers Retry. The coach indexes sessions by exercise and reuses prescriptions across cards and stats. Changes to the local day, history, season, training plan, progression plan or catalog invalidate the index. The chart filters the full session list to the last 14 days independently of the shorter confidence window. Workout saves reject future timestamps, and the PR tracker excludes any future-dated historical records.
 
-`service-worker.js` uses cache `seans-log-v37`. App pages, the coach, strength, and records modules, shared styles, and plans use network-first loading with cached offline fallback.
+`service-worker.js` uses cache `seans-log-v39-catalog-REVISION`. App pages, the coach, strength, and records modules, shared styles, and plans use network-first loading with cached offline fallback.
 
-Run the tests from the repository root. They load the logger modules directly and were verified with Node.js 22.22.
+Run the tests from the repository root. They load the logger modules directly and were verified with Node.js 26.13.1.
 
 ```sh
 node --test workouts/tests/*.test.cjs

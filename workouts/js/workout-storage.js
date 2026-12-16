@@ -1,60 +1,25 @@
-const CONFIG_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
-
-// App-managed config cache. This is intentionally separate from workoutProgress,
-// which is the unsaved workout draft cache and keeps its own 48-hour lifecycle.
-function getUserConfigCacheKey(configId) {
-    const email = (window.currentUser?.email || '').trim().toLowerCase();
-    return `seans-log:user-config:${email}:${configId}:v1`;
-}
-
-function readCachedUserConfig(configId) {
-    try {
-        const raw = localStorage.getItem(getUserConfigCacheKey(configId));
-        if (!raw) return null;
-        const cached = JSON.parse(raw);
-        if (!cached || typeof cached.cachedAt !== 'number' || cached.data === undefined) return null;
-        return {
-            data: cached.data,
-            isFresh: Date.now() - cached.cachedAt < CONFIG_CACHE_TTL
-        };
-    } catch (error) {
-        console.warn(`Ignoring invalid cached config for ${configId}:`, error);
-        return null;
-    }
-}
-
-function writeCachedUserConfig(configId, data) {
-    try {
-        localStorage.setItem(getUserConfigCacheKey(configId), JSON.stringify({
-            cachedAt: Date.now(),
-            data
-        }));
-    } catch (error) {
-        console.warn(`Could not cache config for ${configId}:`, error);
-    }
-}
-
-async function fetchSeedConfig(jsonPath) {
-    const response = await fetch(jsonPath);
-    if (!response.ok) throw new Error(`Failed to load ${jsonPath}: HTTP ${response.status}`);
-    return response.json();
-}
-
-// Marker error so callers can distinguish "someone else has a newer copy"
-// from a generic network/permission failure.
 class StaleWriteError extends Error {
-    constructor() { super('STALE_WRITE'); this.name = 'StaleWriteError'; this.isStaleWrite = true; }
+    constructor(remote) {
+        super(remote ? 'Workout changed on another device. Reload before trying again.' : 'This workout no longer exists.');
+        this.name = 'StaleWriteError';
+        this.isStaleWrite = true;
+        this.remote = remote;
+    }
 }
 
-// A retry must compare the fresh server document to the originally loaded version.
-// Only publish the new revision to the caller after the transaction commits.
-async function commitWorkout(firebase, log, { requireExisting = false, remove = false } = {}) {
+// Compare against the original version on every retry, even when the JSON
+// editor changes the ID, revision, or timestamp in the proposed payload.
+async function commitWorkout(firebase, log, {
+    requireExisting = false, remove = false, originalId = log.id, baseVersion = log
+} = {}) {
     if (!firebase.firebaseRunTransaction || !firebase.firebaseDb) {
         throw new Error('Transactional workout saving is unavailable. Reload and try again.');
     }
-    const ref = firebase.getWorkoutDocRef(log.id);
-    const revision = Number.isInteger(log.revision) ? log.revision : null;
-    const updatedAt = log.updatedAt || null;
+    const ref = firebase.getWorkoutDocRef(originalId);
+    const moving = !remove && String(originalId) !== String(log.id);
+    const destination = moving ? firebase.getWorkoutDocRef(log.id) : ref;
+    const revision = Number.isInteger(baseVersion.revision) ? baseVersion.revision : null;
+    const updatedAt = baseVersion.updatedAt || null;
     const nextUpdatedAt = new Date().toISOString();
     const nextRevision = await firebase.firebaseRunTransaction(firebase.firebaseDb, async tx => {
         const snap = await tx.get(ref);
@@ -62,18 +27,24 @@ async function commitWorkout(firebase, log, { requireExisting = false, remove = 
         const remoteRevision = Number.isInteger(remote?.revision) ? remote.revision : null;
         if (remote) {
             if (revision !== remoteRevision || (revision === null && (remote.updatedAt || null) !== updatedAt)) {
-                throw new StaleWriteError();
+                throw new StaleWriteError(remote);
             }
-        } else if (remove || requireExisting || revision !== null || updatedAt !== null) {
-            throw new StaleWriteError();
+        } else if (remove || moving || requireExisting || revision !== null || updatedAt !== null) {
+            throw new StaleWriteError(null);
         }
 
         if (remove) {
             tx.delete(ref);
             return;
         }
+        if (moving && (await tx.get(destination)).exists()) {
+            throw Object.assign(new Error('A workout already exists with that ID. Choose a different ID.'), {
+                code: 'workout-id-taken'
+            });
+        }
         const next = (remoteRevision || 0) + 1;
-        tx.set(ref, { ...log, revision: next, updatedAt: nextUpdatedAt });
+        tx.set(destination, { ...log, revision: next, updatedAt: nextUpdatedAt });
+        if (moving) tx.delete(ref);
         return next;
     });
     if (!remove) {
@@ -270,5 +241,5 @@ function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorko
 }
 
 export {
-    readCachedUserConfig, writeCachedUserConfig, fetchSeedConfig, commitWorkout, createDraftStore
+    commitWorkout, createDraftStore
 };

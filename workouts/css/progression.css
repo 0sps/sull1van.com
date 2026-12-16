@@ -21,7 +21,6 @@
     --type-hero: 4rem;
 }
 body { font-family: 'DM Sans', sans-serif; font-size: var(--type-body); line-height: 1.5; }
-.bg-pattern { background: none; }
 .container { max-width: 1280px; padding: 24px 32px 64px; }
 header { padding: 4px 0 20px; margin-bottom: 20px; }
 .logo h1 { font-size: var(--type-heading); letter-spacing: 2px; background: none; -webkit-text-fill-color: var(--text-primary); }

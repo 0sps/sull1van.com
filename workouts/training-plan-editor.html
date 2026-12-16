@@ -745,29 +745,14 @@
     <div id="toast" class="toast"></div>
 
     <script src="js/config.js"></script>
+    <script src="js/config-loader.js"></script>
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
-        import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, getDocFromServer, doc, setDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
-
-        const firebaseConfig = {
-            apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
-            authDomain: window.location.hostname === 'sull1van.com' ? 'sull1van.com' : 'workout-c7be0.firebaseapp.com',
-            projectId: "workout-c7be0",
-            storageBucket: "workout-c7be0.firebasestorage.app",
-            messagingSenderId: "625595909146",
-            appId: "1:625595909146:web:c9808282e5a4c3ad0cbda3"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
+        import { startWorkoutPage, db, getUserConfigDocRef, logout, runTransaction } from './js/workout-firebase.js';
+        const { writeCachedUserConfig } = window.WorkoutConfigLoader;
+        const { loadForEditor } = window.WorkoutConfigLoader.forPage();
         const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         const TRAINING_PLAN_DEBUG_TIMESTAMP_KEY = 'lastGeneratedAt';
-        const OWNER_EMAIL = 'sspsful@gmail.com';
 
-        let currentUser = null;
         let exercisesData = {};
         let exerciseRows = [];
         let originalTrainingPlan = null;
@@ -803,8 +788,6 @@
         const el = {
             loadingOverlay: document.getElementById('loadingOverlay'),
             loadingText: document.getElementById('loadingText'),
-            userEmail: document.getElementById('userEmail'),
-            userAvatar: document.getElementById('userAvatar'),
             syncStatus: document.getElementById('syncStatus'),
             logoutBtn: document.getElementById('logoutBtn'),
             planName: document.getElementById('planName'),
@@ -833,116 +816,6 @@
             confirmSaveBtn: document.getElementById('confirmSaveBtn'),
             toast: document.getElementById('toast')
         };
-
-        function getUserEmailKey(user) {
-            return (user?.email || '').trim().toLowerCase();
-        }
-
-        // The editor writes the user-owned trainingPlan at this config path.
-        function getUserConfigDocRef(configId) {
-            return doc(db, 'users', getUserEmailKey(currentUser), 'config', configId);
-        }
-
-        function getUserConfigCacheKey(configId) {
-            return `seans-log:user-config:${getUserEmailKey(currentUser)}:${configId}:v1`;
-        }
-
-        function readCachedUserConfig(configId) {
-            try {
-                const raw = localStorage.getItem(getUserConfigCacheKey(configId));
-                if (!raw) return null;
-                const cached = JSON.parse(raw);
-                if (!cached || typeof cached.cachedAt !== 'number' || cached.data === undefined) return null;
-                return {
-                    data: cached.data
-                };
-            } catch (error) {
-                console.warn(`Ignoring invalid cached config for ${configId}:`, error);
-                return null;
-            }
-        }
-
-        function writeCachedUserConfig(configId, data) {
-            try {
-                localStorage.setItem(getUserConfigCacheKey(configId), JSON.stringify({
-                    cachedAt: Date.now(),
-                    data
-                }));
-            } catch (error) {
-                console.warn(`Could not cache config for ${configId}:`, error);
-            }
-        }
-
-        async function fetchSeedConfig(jsonPath) {
-            const response = await fetch(jsonPath);
-            if (!response.ok) throw new Error(`Failed to load ${jsonPath}: HTTP ${response.status}`);
-            return response.json();
-        }
-
-        function parseTrainingPlanGeneratedAt(data) {
-            const value = data?.[TRAINING_PLAN_DEBUG_TIMESTAMP_KEY];
-            if (typeof value !== 'string' || !value.trim()) return null;
-            const time = Date.parse(value.trim());
-            return Number.isFinite(time) ? time : null;
-        }
-
-        async function loadUserConfig(configId, jsonPath) {
-            const cached = readCachedUserConfig(configId);
-
-            try {
-                const docRef = getUserConfigDocRef(configId);
-                const seed = await fetchSeedConfig(jsonPath);
-                const seedGeneratedAt = parseTrainingPlanGeneratedAt(seed);
-                if (seedGeneratedAt === null) {
-                    throw new Error(`${jsonPath} is missing a valid ${TRAINING_PLAN_DEBUG_TIMESTAMP_KEY}.`);
-                }
-
-                const result = await runTransaction(db, async (transaction) => {
-                    const currentSnapshot = await transaction.get(docRef);
-                    const currentData = currentSnapshot.exists() ? currentSnapshot.data() : null;
-                    const currentGeneratedAt = parseTrainingPlanGeneratedAt(currentData);
-
-                    if (currentGeneratedAt !== null && currentGeneratedAt >= seedGeneratedAt) {
-                        return { data: currentData, source: 'server' };
-                    }
-
-                    const currentRevision = Number.isInteger(currentData?.revision) ? currentData.revision : 0;
-                    const seededPlan = {
-                        ...seed,
-                        revision: currentRevision + 1,
-                        updatedAt: new Date().toISOString()
-                    };
-                    transaction.set(docRef, seededPlan);
-                    return { data: seededPlan, source: 'seed' };
-                });
-                writeCachedUserConfig(configId, result.data);
-                return { ...result, writable: true };
-            } catch (error) {
-                // A cache can be viewed during an outage, but it is never writable because
-                // the current server version could not be confirmed.
-                if (cached) {
-                    console.warn(`Using read-only cached config for ${configId} because refresh failed:`, error);
-                    return {
-                        data: cached.data,
-                        writable: false,
-                        source: 'cache',
-                        reason: 'Server refresh failed. Cached plan is read-only until you reload online.'
-                    };
-                }
-                throw new Error('Could not confirm the server training plan. Saving is disabled until you reload online.');
-            }
-        }
-
-        async function ensureUserProfile(user) {
-            const email = getUserEmailKey(user);
-            if (!email) throw new Error('Authenticated user is missing an email address.');
-            await setDoc(doc(db, 'users', email), {
-                email,
-                displayName: user.displayName || '',
-                photoURL: user.photoURL || '',
-                lastLoginAt: new Date().toISOString()
-            }, { merge: true });
-        }
 
         function clone(value) {
             return JSON.parse(JSON.stringify(value));
@@ -1698,10 +1571,7 @@
             }
         }
 
-        el.logoutBtn.addEventListener('click', async () => {
-            await signOut(auth);
-            window.location.href = 'index.html';
-        });
+        el.logoutBtn.addEventListener('click', logout);
 
         el.dayGrid.addEventListener('click', (event) => {
             const button = event.target.closest('[data-day-index]');
@@ -1779,35 +1649,12 @@
             }
         });
 
-        onAuthStateChanged(auth, async (user) => {
-            if (!user) {
-                window.location.href = 'index.html?redirect=training-plan-editor.html';
-                return;
-            }
-
-            if (getUserEmailKey(user) !== OWNER_EMAIL || !user.emailVerified) {
-                await signOut(auth);
-                window.location.href = 'index.html?unauthorized=1';
-                return;
-            }
-
-            currentUser = user;
-            if (!getUserEmailKey(user)) {
-                showLoadingError('Authenticated user is missing an email address.');
-                return;
-            }
-            el.userEmail.textContent = user.email || '';
-            el.userAvatar.src = user.photoURL || '';
+        startWorkoutPage(async () => {
             setSyncStatus('Loading');
-
-            ensureUserProfile(user).catch((error) => {
-                console.warn('Could not update user profile metadata:', error);
-            });
-
             try {
                 const [, trainingPlanResult] = await Promise.all([
                     window.WorkoutConfig.loadExercises().then(catalog => { exercisesData = catalog; }),
-                    loadUserConfig('trainingPlan', 'training-plan.json')
+                    loadForEditor()
                 ]);
 
                 exerciseRows = normalizeExerciseRows(exercisesData);
@@ -1829,7 +1676,7 @@
                 console.error('Failed to load editor data:', error);
                 showLoadingError(error.message || 'Failed to load editor data. Please refresh and try again.');
             }
-        });
+        }, { redirect: 'training-plan-editor.html' });
     </script>
 </body>
 

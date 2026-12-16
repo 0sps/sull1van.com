@@ -1,7 +1,8 @@
 (function (window) {
     'use strict';
 
-    const FALLBACK_FORMULA = 'w*(1+(r/30))';
+    const EPLEY_FORMULA = 'w*(1+(r/30))';
+    const FALLBACK_FORMULA = EPLEY_FORMULA;
     const MAX_FORMULA_LENGTH = 160;
 
     function tokenize(formula) {
@@ -37,10 +38,19 @@
         return tokens;
     }
 
+    function checkedEstimate(value) {
+        return Number.isFinite(value) && value > 0 && value <= 100000 ? value : null;
+    }
+
     function evaluateFormula(formula, weight, reps) {
         const w = Number(weight);
         const r = Number(reps);
         if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(r) || r <= 0) return null;
+
+        // The inverse solver evaluates this common expression many times per target.
+        if (formula === EPLEY_FORMULA) {
+            return checkedEstimate(w * (1 + r / 30));
+        }
 
         const tokens = tokenize(formula);
         if (!tokens || tokens.length === 0) return null;
@@ -104,8 +114,7 @@
 
         try {
             const result = parseExpression();
-            if (cursor !== tokens.length || !Number.isFinite(result) || result <= 0 || result > 100000) return null;
-            return result;
+            return cursor === tokens.length ? checkedEstimate(result) : null;
         } catch (error) {
             return null;
         }

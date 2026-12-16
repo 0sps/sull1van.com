@@ -40,14 +40,35 @@
             return window.WorkoutStrength?.getExerciseStrengthProfile(exercise).mode !== 'repsOnly';
         }
 
-        function getLogs() {
+        // One pass per render. Keep an entry for warmup-only and incomplete attempts,
+        // and combine sets if a workout contains the same exercise more than once.
+        function createSeason(now = getNow()) {
             const start = getProgressionStartDate();
-            const now = parseValidDate(getNow());
-            if (!start || !now) return [];
-            return (getWorkoutLogs() || []).filter(log => {
+            const currentDate = parseValidDate(now);
+            const byExercise = new Map();
+            const latestByExercise = new Map();
+            const logs = [];
+            const history = start && currentDate ? getWorkoutLogs() : [];
+            for (const log of history || []) {
                 const date = parseValidDate(log?.date);
-                return date && date >= start && date <= now;
-            }).slice().sort((a, b) => new Date(b.date) - new Date(a.date));
+                if (date && date >= start && date <= currentDate) logs.push({ log, date });
+            }
+            logs.sort((a, b) => b.date - a.date);
+            for (const { log } of logs) {
+                for (const exercise of getLogExercises(log)) {
+                    const id = exercise?.id || exercise?.exerciseId;
+                    if (!id) continue;
+                    // Preserve the original rows, including warmups, for previous-set hints and history.
+                    if (!latestByExercise.has(id) && exercise.sets?.length) {
+                        latestByExercise.set(id, { date: log.date, sets: exercise.sets });
+                    }
+                    if (!byExercise.has(id)) byExercise.set(id, []);
+                    const sessions = byExercise.get(id);
+                    if (sessions.at(-1)?.log !== log) sessions.push({ log, workingSets: [] });
+                    sessions.at(-1).workingSets.push(...getWorkingSets(exercise.sets));
+                }
+            }
+            return { latestWorkout: logs[0]?.log || null, byExercise, latestByExercise, recommendations: new Map() };
         }
 
         function parseRepRange(repSpec) {
@@ -200,21 +221,14 @@
             return toFiniteNumber(parseFloat(planExercise?.weeklyTargetIncreaseKg), 0);
         }
 
-        function getExerciseProgressionSessions(exerciseId, limitCount = Infinity, repRange = null, allowZeroWeight = false) {
-            const sessions = [];
-            for (const log of getLogs()) {
-                const exerciseLogs = getLogExercises(log).filter(ex => (ex.id || ex.exerciseId) === exerciseId);
-                if (!exerciseLogs.length) continue;
-                const workingSets = exerciseLogs.flatMap(ex => getWorkingSets(ex.sets));
-                const bestEstimate = allowZeroWeight ? null : getBestEstimatedMax([{ workingSets }], exerciseId);
-                const representativeWeightKg = bestEstimate && repRange?.max > 0
-                    ? getEstimatedTargetWeightKg(bestEstimate.estimatedMaxKg, repRange.max, exerciseId)
-                    : getRepresentativeWeightKg(workingSets, allowZeroWeight);
-                // Keep partly filled sessions so an incomplete attempt cannot be skipped to earn a jump.
-                sessions.push({ log, exerciseLog: exerciseLogs[0], workingSets, representativeWeightKg, bestEstimate });
-                if (sessions.length >= limitCount) break;
-            }
-            return sessions;
+        function projectSession(session, exerciseId, repRange, allowZeroWeight) {
+            const { log, workingSets } = session;
+            const bestEstimate = session.bestEstimate !== undefined ? session.bestEstimate
+                : allowZeroWeight ? null : estimateWorkingSets(workingSets.map(normalizeSet), exerciseId);
+            const representativeWeightKg = bestEstimate && repRange?.max > 0
+                ? getEstimatedTargetWeightKg(bestEstimate.estimatedMaxKg, repRange.max, exerciseId)
+                : getRepresentativeWeightKg(workingSets, allowZeroWeight);
+            return { log, workingSets, representativeWeightKg, bestEstimate };
         }
 
         function getCoachConfidence(sessionCount, requiredSessions = 2) {
@@ -226,53 +240,35 @@
             };
         }
 
-        function getBestEstimatedMax(sessions, exerciseId = null) {
-            if (!sessions || sessions.length === 0) return null;
-
-            let bestEstimate = null;
-            sessions.forEach(session => {
-                const sets = getWorkingSets(session.workingSets || session.sets).map(normalizeSet)
-                    .filter(set => isValidWorkingSet(set));
-                // Use the same best-set selector, formula and actual reps as the PR modal.
-                const estimate = window.WorkoutStrength?.getBestEstimatedOneRepMax(getExerciseData(exerciseId), sets);
-                if (estimate && (!bestEstimate || estimate.estimatedMaxKg > bestEstimate.estimatedMaxKg)) {
-                    bestEstimate = { ...estimate, session };
-                }
-            });
-
-            return bestEstimate;
+        function estimateWorkingSets(normalizedSets, exerciseId) {
+            const sets = normalizedSets.filter(set => isValidWorkingSet(set));
+            return window.WorkoutStrength?.getBestEstimatedOneRepMax(getExerciseData(exerciseId), sets) || null;
         }
 
-        function getWorkoutAdvice(plannedExercises = []) {
+        function getWorkoutAdvice(plannedExercises = [], season = createSeason()) {
             const priority = { baseline: 0, reduce: 1, return: 2, incomplete: 3, increase: 4, repeat: 5, setup: 6 };
             return plannedExercises.map(ex => {
                 const exerciseId = ex.exerciseId || ex.id;
-                const recommendation = buildCoachRecommendation(exerciseId, ex);
+                const recommendation = buildCoachRecommendation(exerciseId, ex, season);
                 return recommendation ? { ...recommendation, name: getExerciseData(exerciseId)?.name || exerciseId } : null;
             }).filter(Boolean).sort((a, b) => priority[a.action] - priority[b.action]);
         }
 
-        function getSeasonSnapshot({ now = getNow(), plannedExercises = [], prWindowDays = 14, activityWindowDays = 7 } = {}) {
+        function getSeasonSnapshot({ now = getNow(), season = createSeason(now), plannedExercises = [], prWindowDays = 14, activityWindowDays = 7 } = {}) {
             const currentDate = parseValidDate(now) || new Date();
             const seasonStart = getProgressionStartDate() || currentDate;
-            const elapsedMs = Math.max(0, currentDate.getTime() - seasonStart.getTime());
-            const week = Math.floor(elapsedMs / (7 * 24 * 60 * 60 * 1000)) + 1;
-            const logs = getLogs().slice().sort((first, second) => {
-                const firstTime = parseValidDate(first?.date)?.getTime() ?? 0;
-                const secondTime = parseValidDate(second?.date)?.getTime() ?? 0;
-                return secondTime - firstTime;
-            });
+            const elapsedDays = Math.max(0, window.WorkoutDate.calendarDaysBetween(seasonStart, currentDate));
             const timeline = (getPRTimeline() || []).filter(event => {
                 const date = parseValidDate(event?.date);
                 return date && date >= seasonStart && date <= currentDate;
-            }).slice().sort((first, second) => {
+            }).sort((first, second) => {
                 const firstTime = parseValidDate(first?.date)?.getTime() ?? 0;
                 const secondTime = parseValidDate(second?.date)?.getTime() ?? 0;
                 return secondTime - firstTime;
             });
             const prCutoff = new Date(currentDate.getTime() - prWindowDays * 24 * 60 * 60 * 1000);
             const activityCutoff = new Date(currentDate.getTime() - activityWindowDays * 24 * 60 * 60 * 1000);
-            const latestWorkout = logs[0] || null;
+            const { latestWorkout } = season;
             const latestWorkoutDate = parseValidDate(latestWorkout?.date);
             const activeRecently = !!latestWorkoutDate && latestWorkoutDate >= activityCutoff;
             const daysSinceWorkout = latestWorkoutDate
@@ -281,7 +277,8 @@
 
             return {
                 seasonStart,
-                week,
+                seasonDay: elapsedDays + 1,
+                week: Math.floor(elapsedDays / 7) + 1,
                 timeline,
                 latestPR: timeline[0] || null,
                 prCount: timeline.filter(event => {
@@ -293,11 +290,11 @@
                 activeRecently,
                 daysSinceWorkout,
                 activityWindowDays,
-                workoutAdvice: getWorkoutAdvice(plannedExercises)
+                workoutAdvice: getWorkoutAdvice(plannedExercises, season)
             };
         }
 
-        function evaluateProgressionSets(workingSets, target) {
+        function evaluateProgressionSets(workingSets, target, historicalEstimate) {
             const sets = getWorkingSets(workingSets).map(normalizeSet);
             const requiredSets = Math.max(1, Number(target?.requiredWorkingSets) || 1);
             const allowZeroWeight = target?.coachConfig?.allowZeroWeight || target?.planExercise?.targetMode === 'bodyweight';
@@ -319,7 +316,8 @@
             const satisfactorySets = hasTarget ? validSets.filter(set =>
                 set.reps >= target.repRange.min && set.weight + 0.01 >= target.targetWeightKg).length : 0;
             const planComplete = satisfactorySets >= requiredSets;
-            const bestEstimate = target ? getBestEstimatedMax([{ workingSets }], target.exerciseId) : null;
+            const bestEstimate = historicalEstimate !== undefined ? historicalEstimate
+                : target ? estimateWorkingSets(sets, target.exerciseId) : null;
             const strengthProgressEarned = complete && bestEstimate && Number.isFinite(target?.referenceEstimatedMaxKg)
                 ? bestEstimate.estimatedMaxKg > target.referenceEstimatedMaxKg + 0.0005 : false;
             const progressEarned = target?.usesEstimatedMax
@@ -334,7 +332,6 @@
                 growthSets,
                 satisfactorySets,
                 loggedSets: validSets.length,
-                statusClass: planComplete ? 'on-track' : 'behind',
                 statusLabel: !complete ? 'Finish working sets' : progressEarned ? 'Ready to increase'
                     : rangeProgressEarned ? 'Upper rep target complete'
                     : planComplete ? 'Rep range complete' : 'Keep building reps',
@@ -359,17 +356,20 @@
             return baselineWeightKg + getPlannedProgressKgForDate(date, weeklyTargetIncreaseKg, goalIncreaseKg);
         }
 
-        function buildCoachRecommendation(exerciseId, workoutExercise = {}) {
+        function buildCoachRecommendation(exerciseId, workoutExercise = {}, season = createSeason()) {
             if (!isExerciseEligible(exerciseId)) return null;
             const planExercise = getPlan()?.exercises?.[exerciseId] || {};
             const coachConfig = getCoachConfig(planExercise);
             const repRange = parseRepRange(coachConfig.repRange || workoutExercise.reps);
             // The logger's first planned row defaults to a warmup. Explicit workingSets overrides this.
             const requiredWorkingSets = Math.max(1, Math.floor(Number(workoutExercise.workingSets) || (Number(workoutExercise.sets) - 1) || 1));
-            const sessions = getExerciseProgressionSessions(exerciseId, Infinity, repRange, coachConfig.allowZeroWeight);
+            const key = JSON.stringify([exerciseId, repRange.label, requiredWorkingSets]);
+            if (season.recommendations.has(key)) return season.recommendations.get(key);
+            const sessions = (season.byExercise.get(exerciseId) || [])
+                .map(session => projectSession(session, exerciseId, repRange, coachConfig.allowZeroWeight));
             const current = sessions[0] || null;
             const usable = sessions.find(session => session.representativeWeightKg !== null) || null;
-            const baselineSession = findBaselineSession(sessions, coachConfig.allowZeroWeight);
+            const baselineSession = sessions.findLast(session => isValidBaseline(session, coachConfig.allowZeroWeight)) || null;
             const now = parseValidDate(getNow()) || new Date();
             const daysSinceLift = current ? Math.max(0, Math.floor((now - new Date(current.log.date)) / 86400000)) : null;
             const returnAfterDays = Math.max(1, Number(coachConfig.returnAfterDays) || 21);
@@ -389,17 +389,43 @@
             let action = 'repeat';
             let reason = `Keep the same weight and build toward ${requiredWorkingSets} consecutive growth sets of ${repRange.max}+ reps.`;
             const evaluationTarget = { exerciseId, repRange, targetWeightKg: lastWeightKg, requiredWorkingSets, coachConfig, planExercise };
-            let lastEvaluation = current ? evaluateProgressionSets(current.workingSets, evaluationTarget) : null;
+            const strongest = (best, session) => session.bestEstimate &&
+                (!best || session.bestEstimate.estimatedMaxKg > best.bestEstimate.estimatedMaxKg) ? session : best;
+            const strongestSession = sessions.reduce(strongest, null);
+            const bestEstimate = strongestSession?.bestEstimate ?? null;
+            const usesEstimatedMax = !!bestEstimate && !coachConfig.allowZeroWeight && repRange.max > 0;
             const missedSessions = Math.max(2, Math.floor(Number(coachConfig.missedSessionsBeforeReduction) || 2));
-            const repeatedMiss = lastWeightKg > 0 && sessions.length >= missedSessions && sessions.slice(0, missedSessions).every(session => {
-                const evaluation = evaluateProgressionSets(session.workingSets, evaluationTarget);
-                // A lighter back-off set does not count as a failure at the same load.
-                const sameLoad = session.workingSets.map(normalizeSet).every(set => Math.abs(set.weight - lastWeightKg) <= 0.01);
-                return evaluation.complete && !evaluation.planComplete && sameLoad &&
-                    now - new Date(session.log.date) <= returnAfterDays * 86400000;
-            });
+            function hasRepeatedMisses() {
+                return sessions.length >= missedSessions && sessions.slice(0, missedSessions).every(session => {
+                    // A lighter back-off set does not count as a failure at the same load.
+                    if (now - new Date(session.log.date) > returnAfterDays * 86400000 ||
+                        !session.workingSets.every(set => Math.abs(normalizeSet(set).weight - lastWeightKg) <= 0.01)) return false;
+                    const evaluation = session === current ? lastEvaluation : evaluateProgressionSets(session.workingSets, evaluationTarget, session.bestEstimate);
+                    return evaluation.complete && !evaluation.planComplete;
+                });
+            }
 
-            if (!repRange.min) {
+            if (usesEstimatedMax) {
+                // Each session already holds the upper-rep projection of its best set.
+                targetWeightKg = strongestSession.representativeWeightKg;
+                const priorBest = strongestSession === current ? sessions.slice(1).reduce(strongest, null) : strongestSession;
+                evaluationTarget.targetWeightKg = targetWeightKg;
+                evaluationTarget.usesEstimatedMax = true;
+                evaluationTarget.referenceEstimatedMaxKg = priorBest?.bestEstimate.estimatedMaxKg ?? bestEstimate.estimatedMaxKg;
+            }
+            const lastEvaluation = current ? evaluateProgressionSets(current.workingSets, evaluationTarget, current.bestEstimate) : null;
+            if (repRange.min && lastWeightKg !== null && daysSinceLift > returnAfterDays) {
+                confidence.label = 'Returning';
+                confidence.className = 'low';
+                confidence.detail = `Last logged session: ${daysSinceLift} days ago.`;
+            }
+            if (usesEstimatedMax) {
+                action = daysSinceLift > returnAfterDays ? 'return' : !lastEvaluation.complete ? 'incomplete'
+                    : lastEvaluation.strengthProgressEarned ? 'increase' : 'repeat';
+                reason = `Your best season estimated max is ${displayWeight(bestEstimate.estimatedMaxKg)} lb, from ${displayWeight(bestEstimate.weightKg)} lb × ${bestEstimate.reps} reps. This weight is calculated for ${repRange.max} reps using the same formula as your PRs.`;
+                if (action === 'incomplete') reason += ` Finish ${requiredWorkingSets} working sets before earning progression.`;
+                if (action === 'return') reason += ` Your last attempt was ${daysSinceLift} days ago; rebuild the rep range as you return.`;
+            } else if (!repRange.min) {
                 action = 'setup';
                 targetWeightKg = null;
                 reason = 'Set a numeric rep range in the training plan before using load recommendations.';
@@ -412,9 +438,6 @@
             } else if (daysSinceLift > returnAfterDays) {
                 action = 'return';
                 reason = `Your last session was ${daysSinceLift} days ago. Repeat the last working weight and rebuild the rep range before increasing.`;
-                confidence.label = 'Returning';
-                confidence.className = 'low';
-                confidence.detail = `Last logged session: ${daysSinceLift} days ago.`;
             } else if (!lastEvaluation.complete) {
                 action = 'incomplete';
                 reason = `The last attempt has ${lastEvaluation.loggedSets} valid working set${lastEvaluation.loggedSets === 1 ? '' : 's'}; this workout calls for ${requiredWorkingSets}. Repeat the weight and finish all working sets.`;
@@ -422,41 +445,19 @@
                 action = 'increase';
                 targetWeightKg = Math.round((lastWeightKg + stepKg) * 1000000) / 1000000;
                 reason = `${lastEvaluation.growthSets} consecutive growth sets reached ${repRange.max} reps at the last working weight. Add one step and start again at ${repRange.min} reps.`;
-            } else if (repeatedMiss && lastWeightKg > stepKg) {
+            } else if (lastWeightKg > stepKg && hasRepeatedMisses()) {
                 action = 'reduce';
                 targetWeightKg = Math.round((lastWeightKg - stepKg) * 1000000) / 1000000;
                 reason = `${missedSessions} complete sessions at the same weight fell below ${repRange.min} reps on at least one set. Try one step lighter and rebuild the range.`;
             } else if (!lastEvaluation.planComplete) {
                 reason = `At least one working set fell below ${repRange.min} reps or used a lighter weight. Repeat the weight and aim for ${repRange.min}+ reps on every set.`;
             }
-            // Session estimates already include the lift's formula and actual reps.
-            const strongest = (best, session) => session.bestEstimate &&
-                (!best || session.bestEstimate.estimatedMaxKg > best.estimatedMaxKg)
-                ? { ...session.bestEstimate, session } : best;
-            const bestEstimate = sessions.reduce(strongest, null);
-            const usesEstimatedMax = !!bestEstimate && !coachConfig.allowZeroWeight && repRange.max > 0;
-            if (usesEstimatedMax) {
-                // Project the season's strongest set to the upper rep target. Never let a
-                // lighter ramp or back-off set replace the strength reference.
-                targetWeightKg = getEstimatedTargetWeightKg(bestEstimate.estimatedMaxKg, repRange.max, exerciseId);
-                const priorBest = sessions.slice(1).reduce(strongest, null);
-                lastEvaluation = evaluateProgressionSets(current.workingSets, {
-                    ...evaluationTarget, targetWeightKg, usesEstimatedMax: true,
-                    referenceEstimatedMaxKg: priorBest?.estimatedMaxKg ?? bestEstimate.estimatedMaxKg
-                });
-                const latestPR = lastEvaluation.strengthProgressEarned;
-                action = daysSinceLift > returnAfterDays ? 'return' : !lastEvaluation.complete ? 'incomplete'
-                    : latestPR ? 'increase' : 'repeat';
-                reason = `Your best season estimated max is ${displayWeight(bestEstimate.estimatedMaxKg)} lb, from ${displayWeight(bestEstimate.weightKg)} lb × ${bestEstimate.reps} reps. This weight is calculated for ${repRange.max} reps using the same formula as your PRs.`;
-                if (action === 'incomplete') reason += ` Finish ${requiredWorkingSets} working sets before earning progression.`;
-                if (action === 'return') reason += ` Your last attempt was ${daysSinceLift} days ago; rebuild the rep range as you return.`;
-            }
             // Match the whole-pound input shown by both pages so typing the target completes it.
             if (Number.isFinite(targetWeightKg) && targetWeightKg > 0) {
                 targetWeightKg = lbsToKg(Math.max(1, displayWeight(targetWeightKg)));
             }
             const labels = { baseline: 'Establish a baseline', setup: 'Set the rep range', increase: 'Add one step', reduce: 'Try one step lighter', return: 'Ease back in', incomplete: 'Finish the full session', repeat: 'Build reps at this weight' };
-            return {
+            const recommendation = {
                 exerciseId, repRange, requiredWorkingSets, targetWeightKg,
                 targetWeightDisplay: Number.isFinite(targetWeightKg) ? displayWeight(targetWeightKg) : null,
                 sessions, recentSession: current, recentSessions,
@@ -466,26 +467,32 @@
                 stepKg,
                 lastEvaluation, coachConfig, planExercise
             };
+            season.recommendations.set(key, recommendation);
+            return recommendation;
         }
 
-        function getProgressionTarget(exerciseId, repSpec, workoutExercise = {}) {
-            return buildCoachRecommendation(exerciseId, { ...workoutExercise, reps: repSpec });
+        function getProgressionTarget(exerciseId, repSpec, workoutExercise = {}, season) {
+            return buildCoachRecommendation(exerciseId, { ...workoutExercise, reps: repSpec }, season);
         }
 
-        function getBaselineProgressionSession(exerciseId, repRange, allowZeroWeight = getPlan()?.exercises?.[exerciseId]?.targetMode === 'bodyweight') {
-            const sessions = getExerciseProgressionSessions(exerciseId, Infinity, repRange, allowZeroWeight);
-            return findBaselineSession(sessions, allowZeroWeight);
+        function getBaselineProgressionSession(target, repRange) {
+            const { exerciseId, sessions, coachConfig } = target;
+            for (let i = sessions.length - 1; i >= 0; i--) {
+                const session = projectSession(sessions[i], exerciseId, repRange, coachConfig.allowZeroWeight);
+                if (isValidBaseline(session, coachConfig.allowZeroWeight)) return session;
+            }
+            return null;
         }
 
-        function findBaselineSession(sessions, allowZeroWeight = false) {
-            return sessions.findLast(session => session.representativeWeightKg !== null &&
-                session.workingSets.map(normalizeSet).every(set => isValidWorkingSet(set, allowZeroWeight))) || null;
+        function isValidBaseline(session, allowZeroWeight) {
+            return session.representativeWeightKg !== null &&
+                session.workingSets.every(set => isValidWorkingSet(normalizeSet(set), allowZeroWeight));
         }
 
-        function getRecentProgressionSessions(exerciseId, repRange, lookbackDays = 14, allowZeroWeight = false) {
+        function getRecentProgressionSessions(target, lookbackDays = 14) {
             const cutoff = new Date(getNow()).getTime() - lookbackDays * 86400000;
-            return getExerciseProgressionSessions(exerciseId, Infinity, repRange, allowZeroWeight)
-                .filter(session => new Date(session.log.date).getTime() >= cutoff && session.representativeWeightKg !== null);
+            return target.sessions.filter(session =>
+                new Date(session.log.date).getTime() >= cutoff && session.representativeWeightKg !== null);
         }
 
         function buildCoachSetChart(workingSets, target) {
@@ -608,20 +615,15 @@
         return {
             isExerciseEligible,
             parseRepRange,
-            getCoachConfig,
             calculateEstimatedMaxKg,
-            calculateWeightForRepsKg,
             getEstimatedTargetWeightKg,
             getProgressionStartDate,
             getWorkingSets,
             getRepresentativeWeightKg,
-            getPlanBaselineWeightKg,
             getPlanTargetWeightKg,
             getPlanGoalIncreaseKg,
             getPlanWeeklyTargetIncreaseKg,
-            getExerciseProgressionSessions,
-            getCoachConfidence,
-            getBestEstimatedMax,
+            createSeason,
             getWorkoutAdvice,
             getSeasonSnapshot,
             evaluateProgressionSets,
@@ -629,7 +631,6 @@
             getProgressionTarget,
             getBaselineProgressionSession,
             getRecentProgressionSessions,
-            getPlannedProgressKgForDate,
             getPlannedWeightKgForDate,
             buildTrainingPlanChart,
             buildCoachSetChart

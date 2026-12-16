@@ -112,12 +112,11 @@
             };
         }
 
-        function buildRecord(current, previousBest, matchedPR) {
+        function buildRecord(current, matchedPR) {
             if (current.mode === 'repsOnly') {
                 return {
                     type: 'maxReps',
                     reps: current.reps,
-                    previousReps: previousBest?.reps ?? null,
                     matched: matchedPR
                 };
             }
@@ -125,7 +124,6 @@
             return {
                 type: 'estimated1rm',
                 estimatedMaxKg: current.estimatedMaxKg,
-                previousEstimatedMaxKg: previousBest?.estimatedMaxKg ?? null,
                 weightKg: current.weightKg,
                 reps: current.reps,
                 calculationReps: current.calculationReps,
@@ -156,7 +154,7 @@
 
             const comparison = compareMarks(current, previousBest);
             const records = comparison.isPR
-                ? [buildRecord(current, previousBest, comparison.matchedPR)]
+                ? [buildRecord(current, comparison.matchedPR)]
                 : [];
 
             return {
@@ -183,7 +181,7 @@
         function getPRTimeline() {
             const events = [];
             const bestMarksByExercise = new Map();
-            const logs = getSeasonLogs().slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+            const logs = getSeasonLogs().sort((a, b) => new Date(a.date) - new Date(b.date));
 
             logs.forEach(log => {
                 const exercisesById = new Map();

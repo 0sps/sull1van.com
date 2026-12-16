@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'seans-log-';
-const CACHE_NAME = 'seans-log-v38-source';
+const CACHE_NAME = 'seans-log-v39-source';
 // Keep the service worker focused on the app shell and static configuration.
 const NETWORK_FIRST_ASSETS = [
     './index.html',
@@ -8,6 +8,9 @@ const NETWORK_FIRST_ASSETS = [
     './progression.html',
     './body.html',
     './data.html',
+    './js/workout-auth.js',
+    './js/workout-firebase.js',
+    './js/workout-history.js',
     './js/config.js',
     './js/config-loader.js',
     './css/base.css',

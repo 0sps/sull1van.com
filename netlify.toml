@@ -28,3 +28,9 @@
   to = "https://workout-c7be0.firebaseapp.com/__/firebase/init.json"
   status = 200
   force = true
+
+# Preserve the legacy installed-app icon URL without shipping a duplicate PNG.
+[[redirects]]
+  from = "/workouts/maskable-icon.png"
+  to = "/workouts/apple-touch-icon.png"
+  status = 301

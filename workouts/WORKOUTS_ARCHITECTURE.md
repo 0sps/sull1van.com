@@ -22,7 +22,7 @@ flowchart LR
     end
 
     subgraph Browser["Browser runtime"]
-        SW["Service Worker<br/>cache seans-log-v38-catalog-REVISION"]
+        SW["Service Worker<br/>cache seans-log-v39-catalog-REVISION"]
         LS["localStorage<br/>catalog + config cache + workout drafts"]
         Charts["Chart.js<br/>body metrics charts"]
     end
@@ -82,9 +82,9 @@ flowchart LR
 | `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts` |
 | `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises/metadata`, `exercises/catalog`, `users/{email}/config/trainingPlan`, local config cache |
 | `body.html` | Body measurements dashboard, Chart.js visualization, and USAF/PFRA-style scoring tools. | Top-level `bodyMeasurements` collection filtered by `userId` |
-| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v38-catalog-REVISION` |
+| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v39-catalog-REVISION` |
 | `js/strength.js` | Shared formula classifier and estimated 1RM calculator. Treats `NONE` as rep-only, uses Epley for blank formulas, and uses the actual rep count in estimate calculations. | Exercise metadata and working sets supplied by page callers; no direct Firestore calls |
-| `js/config-loader.js` | Shared app/progression config loader with injected Firebase and cache helpers. Preserves the app's force-refresh/readiness checks and each page's bundled-seed fallback policy. The training-plan editor retains its separate server-confirmed writable/read-only policy. | User configs and bundled JSON; page-owned cache helpers |
+| `js/config-loader.js` | Shared plan transactions, per-user cache and bundled seed loading for the logger, dashboard and editor. Editor access requires server confirmation for writes. | User configs and bundled JSON; page-owned cache helpers |
 | `css/base.css` | Shared identical declarations for the logger, progression dashboard, and training-plan editor. Page scopes use zero specificity, and local styles retain their overrides. | No user data |
 | `js/records.js` | Shared active-season PR evaluator and timeline. Uses estimated 1RM for formula-eligible exercises and max reps for `NONE` exercises. | Exercise metadata, active season start date, and in-memory season logs supplied by page callers; no direct Firestore calls |
 | `js/coach.js` | Shared working-set recommendation engine and season chart snippets. Uses complete attempts to recommend repeat, increase, or a lighter step. See `COACH.md` for the decision rules. | Active-season history and plan inputs supplied by `app.html` and `progression.html`; no direct Firestore calls |
@@ -98,7 +98,11 @@ Start in `js/workout-app.js` for UI events. To trace a save, follow `completeWor
 | --- | --- |
 | `workout-app.js` | Manage page state, event handlers, screen updates and file downloads. |
 | `workout-logic.js` | Validate entries, calculate totals, prepare submitted sets and format HTML, PR charts and CSV. |
-| `workout-storage.js` | Read and write local drafts, migrate earlier keys, cache configuration and check revisions in Firestore transactions. |
+| `workout-storage.js` | Manage local drafts and revision-checked workout saves, ID moves and deletes shared with Data Explorer. |
+
+The logger and progression dashboard use `js/workout-history.js` to query the active season once, newest first. The logger derives Recent from the first five entries. Edits and deletes replace the in-memory list, which invalidates cached recommendations. Changing the season reloads the complete date range. Data Explorer compares the version opened in its editor with the current document when the undo countdown finishes. A conflicting delete restores the latest server snapshot.
+
+The four workout pages use `js/workout-firebase.js` to start the authenticated session and use the same document paths. The login page loads only the shared `js/workout-auth.js` and the Auth SDK. The profile update uses Firebase's last sign-in time and remembers successful writes across page loads in local storage. Body retains a separate Firebase project.
 
 ## Firestore collections
 
@@ -251,7 +255,7 @@ sequenceDiagram
 
     User->>App: opens app.html after login
     App->>FS: load or seed config documents
-    App->>FS: read recent workouts and any remaining active-season history
+    App->>FS: query the active season once, newest first
     App->>LS: load the selected workout draft
     App->>Coach: calculate targets and recommendations
     User->>App: enter sets, reps and weights
@@ -270,14 +274,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v38-catalog-REVISION"]
+    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v39-catalog-REVISION"]
     Activate["service-worker activate"] --> Cleanup["Remove older seans-log caches"]
     Fetch["fetch event"] --> Shell{"network-first asset?"}
     Shell -->|yes| NetworkFirst["Network first; update cache; fallback to cache"]
     Shell -->|no| CacheFirst["Cache first; fallback to network"]
 ```
 
-`NETWORK_FIRST_ASSETS` lists pages, scripts, styles, bundled plans and the manifest. Their URLs resolve relative to the worker at the site root or under `/workouts/`. Installation caches the catalog fallback and icon, plus fonts and Firebase modules when available. The manifest references the single 512 × 512 icon. The old `maskable-icon.png` URL remains available for compatibility.
+`NETWORK_FIRST_ASSETS` lists pages, scripts, styles, bundled plans and the manifest. Their URLs resolve relative to the worker at the site root or under `/workouts/`. Installation caches the catalog fallback and icon, plus fonts and Firebase modules when available. The manifest references the single 512 × 512 icon. Netlify redirects the old `maskable-icon.png` URL to `apple-touch-icon.png`. Jekyll excludes the test suite and archived tools from deployment.
 
 ## Local Firestore rules
 
@@ -299,7 +303,10 @@ workouts/
 ├── js/
 │   ├── workout-app.js               # logger entry, page state and events
 │   ├── workout-logic.js             # validation, calculations and output formats
-│   ├── workout-storage.js           # drafts, configuration cache and transactions
+│   ├── workout-storage.js           # drafts and workout transactions
+│   ├── workout-auth.js              # workout project and owner check
+│   ├── workout-firebase.js          # page startup, profile and Firestore paths
+│   ├── workout-history.js           # active-season query and list updates
 │   ├── workout-date.js              # dates and schedule rotation
 │   ├── config-loader.js             # shared configuration loading
 │   ├── config.js                    # shared Firestore exercise loader
@@ -318,7 +325,6 @@ workouts/
 ├── archivedStuff/                   # old plans/tools/stats pages
 ├── USAF_PFRA_Scoring.xlsx           # scoring reference asset
 ├── apple-touch-icon.png
-├── maskable-icon.png
 └── sean.jpg
 ```
 

@@ -1,3 +1,4 @@
+import { loadSeasonLogs, withSeasonLog, withoutSeasonLog } from './workout-history.js';
 import {
     DateFormats, formatDate, formatDateFull, getLocalDateKey, lbsToKg, kgToLbs,
     displayWeight, formatWeightLbs, formatLiftVolumeLbs, compareLogIds,
@@ -5,13 +6,10 @@ import {
     buildWorkoutCSV, emptyStateHtml, escapeHtml, escapeAttr, escapeInlineJsString,
     generateSetHTML, generateExerciseHTML, generateLogEntryHTML, buildPrRecapChart
 } from './workout-logic.js';
-import {
-    readCachedUserConfig, writeCachedUserConfig, fetchSeedConfig, commitWorkout, createDraftStore
-} from './workout-storage.js';
+import { commitWorkout, createDraftStore } from './workout-storage.js';
 
 const CONFIG = {
     RECENT_LOGS_LIMIT: 5,
-    FIREBASE_INIT_LIMIT: 60,
     MAX_RECENT_SETS: 40,
     SET_DELETION_LOG_SLICE: 15
 };
@@ -21,9 +19,7 @@ const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 let exercisesData = {};
 let trainingPlanData = null;
 let progressionPlanData = null;  // Missing Firestore docs are seeded once from bundled JSON.
-let workoutLogs = [];
 let recordHistoryLogs = [];
-let oldestLoadedWorkoutSnapshot = null;
 let currentWorkoutDay = 0; // Index into the training plan schedule
 let currentExerciseData = {};
 let extraCreditExerciseIds = [];
@@ -137,17 +133,6 @@ function findSeasonLog(logId) {
     return getSeasonWorkoutLogs().find(log => compareLogIds(log.id, logId));
 }
 
-function getLastSessionSets(exerciseId) {
-    const seasonLogs = getSeasonWorkoutLogs();
-    if (seasonLogs.length === 0) return null;
-    // newest first
-    for (const log of seasonLogs) {
-        const ex = log.exercises.find(e => e.id === exerciseId);
-        if (ex && ex.sets && ex.sets.length > 0) return ex.sets;
-    }
-    return null;
-}
-
 const coach = window.WorkoutCoach.create({
     getProgressionPlan: () => progressionPlanData,
     getWorkoutLogs: () => getSeasonWorkoutLogs(),
@@ -160,68 +145,66 @@ const coach = window.WorkoutCoach.create({
     dateFormats: DateFormats
 });
 
+// History and configuration are replaced on every edit, reload or catalog update.
+// Share the same exercise index and prescriptions across cards, stats and the modal.
+let cachedCoachSeason;
+function getCoachSeason() {
+    const now = new Date();
+    const inputs = [recordHistoryLogs, recordHistoryReady, activeSeason, trainingPlanData,
+        progressionPlanData, exercisesData, getLocalDateKey(now)];
+    if (!cachedCoachSeason || inputs.some((value, i) => value !== cachedCoachSeason.inputs[i])) {
+        cachedCoachSeason = { inputs, season: coach.createSeason(now) };
+    }
+    return cachedCoachSeason.season;
+}
+
 const recordTracker = window.WorkoutRecords?.create
     ? window.WorkoutRecords.create({
-        getWorkoutLogs: () => recordHistoryLogs,
+        getWorkoutLogs: getSeasonWorkoutLogs,
         getSeasonStartDate: () => activeSeason?.startDate ? `${activeSeason.startDate}T00:00:00` : null,
         getExerciseData: exerciseId => getExercise(exerciseId)
     })
     : null;
 
-function calculateExerciseVolumeLbs(exerciseKey, setCount = null) {
-    const numSets = setCount ?? currentSetCounts[exerciseKey] ?? 0;
-    let total = 0;
-
-    for (let i = 0; i < numSets; i++) {
-        const setData = currentExerciseData[exerciseKey]?.[i] || {};
-        const reps = parseInt(setData.reps, 10);
-        const weight = parseFloat(setData.weight);
-
-        // Ignore incomplete/blank sets.
-        if (!Number.isFinite(reps) || reps <= 0) continue;
-        if (!Number.isFinite(weight) || weight <= 0) continue;
-
-        total += reps * weight;
+// The draft already contains the sanitized values that will be saved.
+// Volume includes warmups, while the coach sees only working rows, including blanks.
+function exerciseMetrics(key) {
+    const rows = currentExerciseData[key];
+    const workingSets = [];
+    let volumeLbs = 0;
+    for (let i = 0; i < currentSetCounts[key]; i++) {
+        const row = rows?.[i];
+        const reps = Number.parseInt(row?.reps, 10);
+        const weight = Number.parseFloat(row?.weight);
+        if (Number.isFinite(reps * weight) && reps > 0 && weight > 0) volumeLbs += reps * weight;
+        if (!(row?.isWarmup ?? (i === 0 && !key.startsWith('bonus_')))) {
+            workingSets.push({ reps, weight: lbsToKg(weight), isWarmup: false });
+        }
     }
-
-    return total;
+    return { volumeLbs, workingSets };
 }
 
-function calculateExerciseVolumeLbsFromInputs(exerciseKey) {
-    const exerciseEl = document.getElementById(`exercise-${exerciseKey}`);
-    if (!exerciseEl) return calculateExerciseVolumeLbs(exerciseKey);
-
-    let total = 0;
-    exerciseEl.querySelectorAll('.set-input-group').forEach(group => {
-        const repsInput = group.querySelector('.set-input[data-type="reps"]');
-        const weightInput = group.querySelector('.set-input[data-type="weight"]');
-        const reps = repsInput?.value?.trim() ? Number(repsInput.value) : NaN;
-        const weight = parseFloat(weightInput?.value);
-
-        // Ignore blank/incomplete rows while user is still entering data.
-        if (!Number.isFinite(reps) || reps <= 0) return;
-        if (!Number.isFinite(weight) || weight <= 0) return;
-
-        total += reps * weight;
-    });
-
-    return total;
+let exerciseIndex;
+function getExerciseIndex() {
+    if (exerciseIndex?.catalog === exercisesData) return exerciseIndex;
+    const entries = Object.entries(exercisesData)
+        .filter(([id, data]) => /^ex\d+$/.test(id) && data?.name)
+        .map(([id, data]) => ({
+            id, data, name: data.name.toLowerCase(),
+            muscles: data.muscles.map(muscle => muscle.toLowerCase()),
+            search: [data.name, data.category, ...data.muscles].join(' ').toLowerCase()
+        }));
+    exerciseIndex = {
+        catalog: exercisesData,
+        entries,
+        categories: [...new Set(entries.map(entry => entry.data.category))],
+        alphabetical: entries.slice().sort((a, b) => a.data.name.localeCompare(b.data.name))
+    };
+    return exerciseIndex;
 }
 
-function updateExerciseVolumeDisplay(exerciseKey, volumeLbs = null) {
-    const volumeEl = document.getElementById(`exercise-volume-${exerciseKey}`);
-    if (!volumeEl) return;
-
-    const totalLbs = volumeLbs ?? calculateExerciseVolumeLbs(exerciseKey);
-    volumeEl.textContent = `VOLUME: ${formatLiftVolumeLbs(totalLbs)} lbs`;
-}
-
-function isExerciseEntry(id, data) {
-    return /^ex\d+$/.test(id) && data && typeof data === 'object';
-}
-
-function getExerciseEntries() {
-    return Object.entries(exercisesData).filter(([id, data]) => isExerciseEntry(id, data));
+function searchAvailableExercises(query, unavailable) {
+    return getExerciseIndex().alphabetical.filter(row => !unavailable.has(row.id) && row.search.includes(query));
 }
 
 function getExercise(id) {
@@ -278,33 +261,18 @@ function refreshUI(components = ['exercises', 'logs', 'stats']) {
     }
     if (components.includes('logs')) {
         scheduleRender(renderRecentLogs, 'logs');
+        if (document.getElementById('historyTab').style.display === 'block') {
+            scheduleRender(renderFullHistory, 'history');
+        }
     }
     if (components.includes('stats')) {
         scheduleRender(updateStats, 'stats');
     }
 }
 
-function assertUserConfigFirebaseReady() {
-    if (!window.currentUser?.email) {
-        throw new Error('Sign in before syncing Firebase config.');
-    }
-    if (!window.getUserConfigDocRef || !window.firebaseDb || !window.firebaseGetDoc
-        || !window.firebaseSetDoc || !window.firebaseRunTransaction) {
-        throw new Error('Firebase config helpers are not ready yet.');
-    }
-}
-
-const configLoader = window.WorkoutConfigLoader.create({
-    readCache: readCachedUserConfig, writeCache: writeCachedUserConfig, fetchSeed: fetchSeedConfig,
-    getRef: configId => window.getUserConfigDocRef(configId),
-    getDoc: ref => window.firebaseGetDoc(ref), setDoc: (ref, data) => window.firebaseSetDoc(ref, data),
-    runTransaction: operation => window.firebaseRunTransaction(window.firebaseDb, operation),
-    assertReady: assertUserConfigFirebaseReady, allowUnversionedCacheOnSeedFailure: true
-});
-const prepareBundledConfigWrite = window.WorkoutConfigLoader.prepareBundledConfigWrite;
-function loadUserConfig(configId, jsonPath, options = {}) {
-    return configLoader.load(configId, jsonPath, options);
-}
+const { readCachedUserConfig, writeCachedUserConfig, fetchSeedConfig, prepareBundledConfigWrite,
+    assertReady: assertUserConfigFirebaseReady } = window.WorkoutConfigLoader;
+const { load: loadUserConfig } = window.WorkoutConfigLoader.forPage({ allowUnversionedCacheOnSeedFailure: true });
 
 const CONFIG_SYNC_TARGETS = {
     trainingPlan: {
@@ -331,6 +299,7 @@ const CONFIG_SYNC_TARGETS = {
         apply(data) {
             progressionPlanData = data;
             renderExercises();
+            updateStats();
         }
     }
 };
@@ -412,8 +381,10 @@ async function forceOverwriteFirebaseWithBundledConfig(configId, button = null) 
 
 window.addEventListener('exercises-updated', ({ detail }) => {
     exercisesData = detail;
+    exerciseIndex = renderedLibrary = null;
     if (document.getElementById('loadingOverlay').style.display !== 'none') return;
-    renderLibrary();
+    if (document.getElementById('libraryTab').style.display === 'block') renderLibrary();
+    if (editingLogData) renderEditExercisePicker();
     renderPlanView();
     // Preserve focus and partially typed values during a foreground refresh.
     if (!document.activeElement?.matches('input, textarea')) refreshUI();
@@ -450,23 +421,9 @@ async function loadProgressionPlan() {
     }
 }
 
-function normalizeActiveSeason(data) {
-    const startDate = typeof data?.startDate === 'string' ? data.startDate : '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return null;
-    const parsedStart = new Date(`${startDate}T00:00:00`);
-    if (!Number.isFinite(parsedStart.getTime())) return null;
-    return {
-        ...data,
-        schemaVersion: Number(data.schemaVersion) || 1,
-        id: data.id || `season-${startDate}`,
-        name: data.name || 'Current Season',
-        startDate
-    };
-}
-
 async function loadActiveSeason() {
     const cached = readCachedUserConfig('activeSeason');
-    const cachedSeason = normalizeActiveSeason(cached?.data);
+    const cachedSeason = WorkoutDate.normalizeActiveSeason(cached?.data);
     if (cached?.isFresh && cachedSeason) {
         activeSeason = cachedSeason;
         activeSeasonStatus = 'loaded';
@@ -480,7 +437,7 @@ async function loadActiveSeason() {
             activeSeasonStatus = 'missing';
             return true;
         }
-        activeSeason = normalizeActiveSeason(snapshot.data());
+        activeSeason = WorkoutDate.normalizeActiveSeason(snapshot.data());
         activeSeasonStatus = activeSeason ? 'loaded' : 'invalid';
         if (activeSeason) writeCachedUserConfig('activeSeason', activeSeason);
         else console.error('Active season config is invalid and was not used.');
@@ -535,24 +492,27 @@ async function saveActiveSeasonStart() {
         await window.firebaseSetDoc(window.getUserConfigDocRef('activeSeason'), nextSeason, { merge: true });
     }, 'save season');
 
-    button.disabled = false;
-    button.textContent = 'SAVE SEASON';
-    if (!success) {
-        showNotification('SAVE ERROR', 'The season start date could not be saved.');
-        return;
-    }
+    try {
+        if (!success) {
+            showNotification('SAVE ERROR', 'The season start date could not be saved.');
+            return;
+        }
 
-    activeSeason = nextSeason;
-    activeSeasonStatus = 'loaded';
-    writeCachedUserConfig('activeSeason', nextSeason);
-    completedExerciseState = {};
-    exercisePrResults = {};
-    const historyLoaded = await loadRecordHistoryFromFirebase();
-    saveWorkoutProgress();
-    renderExercises();
-    closeModal('seasonModal');
-    if (!historyLoaded) {
-        showNotification('SEASON SAVED', 'The season was saved, but its workout history could not be loaded yet.');
+        activeSeason = nextSeason;
+        activeSeasonStatus = 'loaded';
+        writeCachedUserConfig('activeSeason', nextSeason);
+        completedExerciseState = {};
+        exercisePrResults = {};
+        saveWorkoutProgress();
+        const historyLoaded = await loadRecordHistoryFromFirebase();
+        refreshUI();
+        closeModal('seasonModal');
+        if (!historyLoaded) {
+            showNotification('SEASON SAVED', 'Workout history could not be loaded. Reload to retry before checking PRs.');
+        }
+    } finally {
+        button.disabled = false;
+        button.textContent = 'SAVE SEASON';
     }
 }
 
@@ -634,78 +594,18 @@ async function withFirebaseErrorHandling(operation, operationName) {
     }
 }
 
-async function loadFromFirebase(limitCount = CONFIG.FIREBASE_INIT_LIMIT) {
-    return withFirebaseErrorHandling(async () => {
-        const user = window.currentUser;
-        if (!user) {
-            updateSyncStatus('error');
-            return false;
-        }
-
-        const q = window.firebaseQuery(
-            window.getWorkoutCollectionRef(),
-            window.firebaseOrderBy('date', 'desc'),
-            window.firebaseLimit(Math.max(1, limitCount))
-        );
-
-        const snapshot = await window.firebaseGetDocs(q);
-        workoutLogs = [];
-        snapshot.forEach(doc => workoutLogs.push({ id: doc.id, ...doc.data() }));
-        oldestLoadedWorkoutSnapshot = snapshot.docs.length
-            ? snapshot.docs[snapshot.docs.length - 1]
-            : null;
-    }, 'load');
-}
-
 async function loadRecordHistoryFromFirebase() {
-    recordHistoryLogs = [];
     recordHistoryReady = false;
-
-    if (activeSeasonStatus === 'missing') {
-        recordHistoryReady = true;
-        return true;
-    }
+    recordHistoryLogs = [];
     if (activeSeasonStatus !== 'loaded' || !activeSeason?.startDate) return false;
-
-    const seasonStart = new Date(`${activeSeason.startDate}T00:00:00`);
-    if (!Number.isFinite(seasonStart.getTime())) return false;
-    const seasonStartIso = seasonStart.toISOString();
-
-    // Reuse the recent workout documents the home screen already paid to read.
-    // In the normal case the whole season fits inside those 60 documents, so PR
-    // history costs zero additional reads.
-    recordHistoryLogs = workoutLogs.filter(log => log.date >= seasonStartIso);
-    if (workoutLogs.length < CONFIG.FIREBASE_INIT_LIMIT) {
-        recordHistoryReady = true;
-        return true;
-    }
-
-    const oldestLoadedLog = workoutLogs[workoutLogs.length - 1];
-    if (!oldestLoadedLog?.date || oldestLoadedLog.date <= seasonStartIso) {
-        recordHistoryReady = true;
-        return true;
-    }
-    if (!oldestLoadedWorkoutSnapshot) return false;
-
-    const success = await withFirebaseErrorHandling(async () => {
-        // The season extends beyond the recent window. Continue from the oldest
-        // document already loaded, and stop at the season boundary. This avoids
-        // rereading the recent documents and never returns pre-season workouts.
-        const q = window.firebaseQuery(
-            window.getWorkoutCollectionRef(),
-            window.firebaseWhere('date', '>=', seasonStartIso),
-            window.firebaseOrderBy('date', 'desc'),
-            window.firebaseStartAfter(oldestLoadedWorkoutSnapshot)
-        );
-        const snapshot = await window.firebaseGetDocs(q);
-        snapshot.forEach(doc => recordHistoryLogs.push({ id: doc.id, ...doc.data() }));
+    const season = activeSeason;
+    return withFirebaseErrorHandling(async () => {
+        if (!window.currentUser) return false;
+        const logs = await loadSeasonLogs(window, season.startDate);
+        if (season !== activeSeason) return false;
+        recordHistoryLogs = logs;
         recordHistoryReady = true;
     }, 'load season records');
-    if (!success) {
-        recordHistoryLogs = [];
-        recordHistoryReady = false;
-    }
-    return success;
 }
 
 // Guards against rapid double-taps creating duplicate saves.
@@ -725,40 +625,11 @@ async function saveToFirebase(log, options) {
     }, 'save');
 }
 
-async function saveWorkoutLog(log, refreshComponents = ['logs', 'stats']) {
-    const success = await saveToFirebase(log);
-    if (!success) return false;
-    // Upsert by id so a retried/duplicated save can't create a local duplicate.
-    const existingIndex = workoutLogs.findIndex(l => compareLogIds(l.id, log.id));
-    if (existingIndex !== -1) {
-        workoutLogs[existingIndex] = log;
-    } else {
-        workoutLogs.unshift(log);
-    }
-    upsertRecordHistoryLog(log);
-    if (refreshComponents.length > 0) {
-        refreshUI(refreshComponents);
-    }
+async function saveWorkoutLog(log, refresh = true) {
+    if (!await saveToFirebase(log)) return false;
+    recordHistoryLogs = withSeasonLog(recordHistoryLogs, log, activeSeason?.startDate);
+    if (refresh) refreshUI();
     return true;
-}
-
-function upsertRecordHistoryLog(log) {
-    workoutLogs.sort((a, b) => new Date(b.date) - new Date(a.date));
-    const recordIndex = recordHistoryLogs.findIndex(l => compareLogIds(l.id, log.id));
-    const seasonStart = activeSeason?.startDate ? new Date(`${activeSeason.startDate}T00:00:00`) : null;
-    if (!seasonStart || new Date(log.date) < seasonStart) {
-        if (recordIndex !== -1) recordHistoryLogs.splice(recordIndex, 1);
-        return;
-    }
-    const copy = JSON.parse(JSON.stringify(log));
-    if (recordIndex !== -1) recordHistoryLogs[recordIndex] = copy;
-    else recordHistoryLogs.unshift(copy);
-    recordHistoryLogs.sort((a, b) => new Date(b.date) - new Date(a.date));
-}
-
-function removeRecordHistoryLog(logId) {
-    const recordIndex = recordHistoryLogs.findIndex(l => compareLogIds(l.id, logId));
-    if (recordIndex !== -1) recordHistoryLogs.splice(recordIndex, 1);
 }
 
 async function deleteFromFirebase(log) {
@@ -822,8 +693,7 @@ function downloadCSV(csv, filename) {
 function exportToCSV() {
     const seasonLogs = getSeasonWorkoutLogs();
     if (seasonLogs.length === 0) { showNotification('EXPORT ERROR', 'No workouts logged in this season yet!'); return; }
-    const sorted = seasonLogs.slice().sort((a, b) => new Date(b.date) - new Date(a.date));
-    const csv = buildWorkoutCSV(sorted, exercisesData);
+    const csv = buildWorkoutCSV(seasonLogs, exercisesData);
     downloadCSV(csv, `SeasonWorkoutExport_${activeSeason?.startDate || getLocalDateKey(new Date())}.csv`);
 }
 
@@ -1001,44 +871,12 @@ function setupEventHandlers() {
         }
     });
 
-    // Input change handler for exercise data
-    document.addEventListener('change', (e) => {
-        if (e.target.classList.contains('set-input')) {
-            const mode = e.target.dataset.mode;
-            if (mode === 'workout' || mode === 'manual') {
-                updateExerciseData(e.target);
-            } else if (mode === 'edit') {
-                const exIdx = parseInt(e.target.dataset.exIdx);
-                const setIdx = parseInt(e.target.dataset.setIdx);
-                const type = e.target.dataset.type;
-                updateEditExerciseData(exIdx, setIdx, type, e.target.value);
-            }
-        }
-    });
-
-    // Persist on every keystroke (not just blur) so backgrounding/killing the PWA
-    // mid-entry doesn't lose the latest typed reps/weight. Also keep per-lift
-    // volume responsive while typing.
-    document.addEventListener('input', (e) => {
-        if (!e.target.classList.contains('set-input')) return;
-        const mode = e.target.dataset.mode;
-
-        if (mode === 'workout' || mode === 'manual') {
-            updateExerciseData(e.target);
-        } else if (mode === 'edit') {
-            const exIdx = parseInt(e.target.dataset.exIdx);
-            const setIdx = parseInt(e.target.dataset.setIdx);
-            const type = e.target.dataset.type;
-            updateEditExerciseData(exIdx, setIdx, type, e.target.value);
-        }
-
-        if (mode !== 'workout') return;
-        const key = e.target.dataset.exercise;
-        if (!key) return;
-
-        const liveVolumeLbs = calculateExerciseVolumeLbsFromInputs(key);
-        updateExerciseVolumeDisplay(key, liveVolumeLbs);
-        checkExerciseCompletion(key);
+    // Save each keystroke immediately, including the last character before backgrounding.
+    document.addEventListener('input', ({ target }) => {
+        if (!target.classList.contains('set-input')) return;
+        const { mode, exIdx, setIdx, type } = target.dataset;
+        if (mode === 'edit') updateEditExerciseData(Number(exIdx), Number(setIdx), type, target.value);
+        else if (mode === 'workout' || mode === 'manual') updateExerciseData(target);
     });
 
     // Auto-select text on focus
@@ -1052,13 +890,7 @@ function setupEventHandlers() {
     extraCreditSearch.addEventListener('input', renderExtraCreditLibrary);
     document.getElementById('extraCreditLibrary').addEventListener('toggle', renderExtraCreditLibrary);
 
-    // Library search input
-    const librarySearch = document.getElementById('librarySearch');
-    if (librarySearch) {
-        librarySearch.addEventListener('input', () => {
-            renderLibrary();
-        });
-    }
+    document.getElementById('librarySearch').addEventListener('input', renderLibrary);
 }
 
 async function init() {
@@ -1077,10 +909,6 @@ async function init() {
             throw new Error('Failed to load required workout configuration.');
         }
 
-        // Load the existing recent window first, then reuse those same documents
-        // for PR history. An additional query happens only if the season extends
-        // beyond that window, and it starts after the oldest document already read.
-        if (!await loadFromFirebase()) throw new Error('Could not load workout history.');
         const historyLoaded = await loadRecordHistoryFromFirebase();
         if (activeSeasonStatus === 'loaded' && !historyLoaded) {
             throw new Error('Could not load complete season history.');
@@ -1091,7 +919,6 @@ async function init() {
         setTodaysWorkout();
         renderRecentLogs();
         renderPlanView();
-        renderLibrary();
         updateStats();
         setupTabs();
         setupEventHandlers();
@@ -1154,15 +981,16 @@ function renderExercises() {
 
     container.innerHTML = workout.exercises.map(ex => renderWorkoutExercise(ex)).join('');
     renderExtraCredit(workout);
-    Object.keys(activeProgressionTargets).forEach(checkExerciseCompletion);
+    Object.keys(activeProgressionTargets).forEach(key => checkExerciseCompletion(key));
     Object.keys(completedExerciseState).forEach(applyExerciseDoneVisualState);
 }
 
 function renderWorkoutExercise(ex, isOptional = false) {
     const exercise = getExerciseForUI(ex.exerciseId);
     const exerciseKey = `${isOptional ? 'bonus_' : ''}${currentWorkoutDay}_${ex.exerciseId}`;
-    const lastSessionSets = getLastSessionSets(ex.exerciseId);
-    const progressionTarget = isOptional ? null : coach.getProgressionTarget(ex.exerciseId, ex.reps, ex);
+    const season = getCoachSeason();
+    const lastSessionSets = season.latestByExercise.get(ex.exerciseId)?.sets;
+    const progressionTarget = isOptional ? null : coach.getProgressionTarget(ex.exerciseId, ex.reps, ex, season);
     if (progressionTarget) {
         activeProgressionTargets[exerciseKey] = progressionTarget;
     }
@@ -1173,7 +1001,7 @@ function renderWorkoutExercise(ex, isOptional = false) {
     }
 
     const numSets = currentSetCounts[exerciseKey];
-    const volumeLbs = calculateExerciseVolumeLbs(exerciseKey, numSets);
+    const { volumeLbs } = exerciseMetrics(exerciseKey);
     const setsHtml = Array.from({ length: numSets }, (_, i) => {
         const savedData = currentExerciseData[exerciseKey]?.[i] || {};
         const prevSet = (lastSessionSets && lastSessionSets[i]) ? lastSessionSets[i] : null;
@@ -1242,11 +1070,8 @@ function renderExtraCreditLibrary() {
     const query = document.getElementById('extraCreditSearch').value.trim().toLowerCase();
     const workout = getCurrentWorkout();
     const unavailableIds = new Set([...workout.exercises.map(ex => ex.exerciseId), ...extraCreditExerciseIds]);
-    const matches = getExerciseEntries().filter(([id, exercise]) => {
-        const searchText = [exercise.name, exercise.category, ...(exercise.muscles || [])].join(' ').toLowerCase();
-        return !unavailableIds.has(id) && searchText.includes(query);
-    }).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
-    document.getElementById('extraCreditOptions').innerHTML = matches.length ? matches.map(([id, exercise]) => `
+    const matches = searchAvailableExercises(query, unavailableIds);
+    document.getElementById('extraCreditOptions').innerHTML = matches.length ? matches.map(({ id, data: exercise }) => `
         <button type="button" class="btn btn-secondary edit-exercise-option" data-extra-credit-add="${escapeAttr(id)}">+ ${escapeHtml(exercise.name)}</button>
     `).join('') : '<p class="text-muted-xs">No matching exercises available to add.</p>';
 }
@@ -1318,9 +1143,11 @@ function updateExerciseData(input) {
     // Save sanitized value
     currentExerciseData[key][idx][type] = validation.sanitizedValue;
 
-    checkExerciseCompletion(key);
-    updateExerciseVolumeDisplay(key);
-    saveWorkoutProgress(); // Save to localStorage
+    saveWorkoutProgress();
+    const { volumeLbs, workingSets } = exerciseMetrics(key);
+    const volume = document.getElementById(`exercise-volume-${key}`);
+    if (volume) volume.textContent = `VOLUME: ${formatLiftVolumeLbs(volumeLbs)} lbs`;
+    checkExerciseCompletion(key, workingSets);
 }
 
 function toggleWarmup(btn) {
@@ -1501,23 +1328,6 @@ function showPrToast(result) {
     schedulePrToastDismiss();
 }
 
-function getCurrentWorkingSets(exerciseKey) {
-    const exerciseEl = document.getElementById(`exercise-${exerciseKey}`);
-    if (!exerciseEl) return [];
-    return Array.from(exerciseEl.querySelectorAll('.set-input-group')).map(group => {
-        const reps = parseInt(group.querySelector('.set-input[data-type="reps"]')?.value, 10);
-        const inputWeight = parseFloat(group.querySelector('.set-input[data-type="weight"]')?.value);
-        const weight = Number.isFinite(inputWeight)
-            ? lbsToKg(inputWeight)
-            : 0;
-        return {
-            reps,
-            weight,
-            isWarmup: group.querySelector('.warmup-btn')?.classList.contains('active') || false
-        };
-    }).filter(set => !set.isWarmup && Number.isFinite(set.reps) && set.reps > 0);
-}
-
 function applyExerciseDoneVisualState(exerciseKey) {
     const exerciseEl = document.getElementById(`exercise-${exerciseKey}`);
     if (!exerciseEl) return;
@@ -1559,7 +1369,9 @@ function toggleExerciseDone(exerciseKey, exerciseId) {
         return;
     }
 
-    const workingSets = getCurrentWorkingSets(exerciseKey);
+    const workingSets = collectCurrentExerciseWorkingSets(exerciseKey)
+        .filter(set => set.reps > 0)
+        .map(set => ({ ...set, weight: Number.isFinite(set.weight) ? set.weight : 0 }));
     if (workingSets.length === 0) {
         showNotification('MISSING DATA', 'Enter reps for at least one working set before tapping Done.');
         return;
@@ -1582,30 +1394,10 @@ function toggleExerciseDone(exerciseKey, exerciseId) {
 }
 
 function collectCurrentExerciseWorkingSets(key) {
-    const el = document.getElementById(`exercise-${key}`);
-    if (!el) return [];
-    const workingGroups = Array.from(el.querySelectorAll('.set-input-group')).filter(group => {
-        const warmupBtn = group.querySelector('.warmup-btn');
-        return !warmupBtn?.classList.contains('active');
-    });
-
-    return workingGroups.map(group => {
-        const repsInput = group.querySelector('.set-input[data-type="reps"]');
-        const weightInput = group.querySelector('.set-input[data-type="weight"]');
-        const reps = repsInput?.value?.trim() ? Number(repsInput.value) : NaN;
-        const parsedWeight = weightInput?.value?.trim() ? Number(weightInput.value) : NaN;
-        const weight = Number.isFinite(parsedWeight) ? parsedWeight : NaN;
-        const weightKg = lbsToKg(weight);
-
-        return {
-            reps,
-            weight: weightKg,
-            isWarmup: false
-        };
-    });
+    return exerciseMetrics(key).workingSets;
 }
 
-function checkExerciseCompletion(key) {
+function checkExerciseCompletion(key, workingSets = collectCurrentExerciseWorkingSets(key)) {
     const el = document.getElementById(`exercise-${key}`);
     if (!el) return;
 
@@ -1617,7 +1409,6 @@ function checkExerciseCompletion(key) {
         return;
     }
 
-    const workingSets = collectCurrentExerciseWorkingSets(key);
     const evaluation = coach.evaluateProgressionSets(workingSets, target);
     const targetHit = evaluation.planComplete;
 
@@ -1646,9 +1437,8 @@ function getExerciseSetsFromLog(log, exerciseId) {
 function buildPrRecapSeries(exerciseId, exerciseData, mode, currentLog) {
     const seasonLogs = getSeasonWorkoutLogs()
         .filter(log => !compareLogIds(log.id, currentLog.id))
-        .concat(currentLog)
-        .slice()
-        .sort((first, second) => new Date(first.date) - new Date(second.date));
+        .reverse()
+        .concat(currentLog);
 
     return seasonLogs.map(log => {
         const sets = getExerciseSetsFromLog(log, exerciseId);
@@ -1784,7 +1574,7 @@ async function saveWorkoutData(exercises) {
         // this workout becomes part of its own historical comparison set.
         const prRecap = buildWorkoutPrRecap(log);
 
-        const success = await saveWorkoutLog(log, []);
+        const success = await saveWorkoutLog(log, false);
 
         if (success) {
             showButtonSuccess(btn);
@@ -1898,11 +1688,8 @@ function renderEditExercisePicker() {
     }
     const query = document.getElementById('editExerciseSearch').value.trim().toLowerCase();
     const addedIds = new Set(editingLogData.exercises.map(ex => ex.id || ex.exerciseId));
-    const matches = getExerciseEntries().filter(([id, exercise]) => {
-        const searchText = [exercise.name, exercise.category, ...(exercise.muscles || [])].join(' ').toLowerCase();
-        return !addedIds.has(id) && searchText.includes(query);
-    }).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
-    container.innerHTML = matches.length ? matches.map(([id, exercise]) => `
+    const matches = searchAvailableExercises(query, addedIds);
+    container.innerHTML = matches.length ? matches.map(({ id, data: exercise }) => `
         <button type="button" class="btn btn-secondary edit-exercise-option"
             onclick="addExerciseToEdit('${escapeInlineJsString(id)}')">+ ${escapeHtml(exercise.name)}</button>
     `).join('') : '<p class="text-muted-xs">No matching exercises available to add.</p>';
@@ -1910,9 +1697,8 @@ function renderEditExercisePicker() {
 
 function addExerciseToEdit(id) {
     if (!editingLogData) return;
-    const entry = getExerciseEntries().find(([exerciseId]) => exerciseId === id);
-    if (!entry || editingLogData.exercises.some(ex => (ex.id || ex.exerciseId) === id)) return;
-    const exercise = entry[1];
+    const exercise = getExercise(id);
+    if (!exercise?.name || editingLogData.exercises.some(ex => (ex.id || ex.exerciseId) === id)) return;
     editingLogData.exercises.push({
         id, name: exercise.name,
         sets: [{ weight: 0, reps: 0, isWarmup: false, note: '' }]
@@ -2025,23 +1811,13 @@ async function finalizeEditedWorkoutSave(cleanedExercises) {
         const success = await saveToFirebase(savedLog, { requireExisting: true });
 
         if (success) {
-            // Update local workoutLogs
-            const index = workoutLogs.findIndex(l => compareLogIds(l.id, savedLog.id));
-            if (index !== -1) {
-                workoutLogs[index] = JSON.parse(JSON.stringify(savedLog));
-            }
-            upsertRecordHistoryLog(savedLog);
+            recordHistoryLogs = withSeasonLog(recordHistoryLogs, savedLog, activeSeason?.startDate);
             // Keep any newer draft edits, while advancing its loaded server version.
             if (editingLogData === editSession) {
                 editSession.revision = savedLog.revision;
                 editSession.updatedAt = savedLog.updatedAt;
             }
-            // Refresh UI
-            renderRecentLogs();
-            updateStats();
-            if (document.getElementById('historyTab').style.display === 'block') {
-                renderFullHistory();
-            }
+            refreshUI();
             // Success animation for save button
             const btn = document.getElementById('saveEditsBtn');
             const isUnchangedDraft = () => editingLogData === editSession
@@ -2277,23 +2053,13 @@ async function executeDeleteSet(idx) {
                 remainingWorkout = workout;
             }
         }
-        const recentIndex = workoutLogs.findIndex(log => compareLogIds(log.id, workoutId));
-        if (remainingWorkout) {
-            upsertRecordHistoryLog(remainingWorkout);
-            if (recentIndex !== -1) workoutLogs[recentIndex] = JSON.parse(JSON.stringify(remainingWorkout));
-        } else {
-            removeRecordHistoryLog(workoutId);
-            if (recentIndex !== -1) workoutLogs.splice(recentIndex, 1);
-        }
+        recordHistoryLogs = remainingWorkout
+            ? withSeasonLog(recordHistoryLogs, remainingWorkout, activeSeason?.startDate)
+            : withoutSeasonLog(recordHistoryLogs, workoutId);
         // Rebuild row indices immediately after the persisted list changes.
         selectedSetForDeletion = null;
         renderDeleteSetList();
-        // Refresh UI
-        renderRecentLogs();
-        updateStats();
-        if (document.getElementById('historyTab').style.display === 'block') {
-            renderFullHistory();
-        }
+        refreshUI();
     } catch (error) {
         console.error('FAILED TO DELETE SET:', error);
         // Nothing was changed and the row was never altered — leave the selection
@@ -2350,8 +2116,15 @@ function showInstructions(exerciseId) {
     }
 }
 
+function getCurrentCoachTarget(exerciseKey) {
+    const id = activeProgressionTargets[exerciseKey]?.exerciseId;
+    if (!id) return null;
+    const planned = getCurrentWorkout().exercises.find(ex => ex.exerciseId === id);
+    return planned ? coach.buildCoachRecommendation(id, planned, getCoachSeason()) : null;
+}
+
 function showTrainingPlanModal(exerciseKey) {
-    const target = activeProgressionTargets[exerciseKey];
+    const target = getCurrentCoachTarget(exerciseKey);
     if (!target) return;
     const exercise = getExerciseForUI(target.exerciseId);
     const baseline = target.baselineSession;
@@ -2383,7 +2156,7 @@ function showTrainingPlanModal(exerciseKey) {
     const goalKg = baseline && coach.getPlanGoalIncreaseKg(target.planExercise) > 0
         ? coach.getPlanTargetWeightKg(target.planExercise, baseline.representativeWeightKg) : null;
     const currentWeight = current?.representativeWeightKg;
-    const chartSessions = coach.getRecentProgressionSessions(target.exerciseId, target.repRange, 14, target.coachConfig.allowZeroWeight);
+    const chartSessions = coach.getRecentProgressionSessions(target);
     const chartBaseline = baseline || chartSessions[chartSessions.length - 1];
     const chart = chartBaseline && chartSessions.some(session => session.representativeWeightKg > 0) ? coach.buildTrainingPlanChart(chartSessions, chartBaseline,
         coach.getPlanWeeklyTargetIncreaseKg(target.planExercise), goalKg !== null ? coach.getPlanGoalIncreaseKg(target.planExercise) : 0) : '';
@@ -2476,20 +2249,7 @@ function showTrainingPlanModal(exerciseKey) {
 
 function showExerciseHistory(exerciseId) {
     const exerciseName = getExerciseForUI(exerciseId).name;
-    // Search through all workout logs to find the most recent occurrence of this exercise
-    let mostRecentExercise = null;
-    let mostRecentDate = null;
-    // Season logs are sorted newest-first, so the first match is most recent.
-    for (const log of getSeasonWorkoutLogs()) {
-        const exercise = log.exercises.find(ex => {
-            return ex.id === exerciseId && ex.sets && ex.sets.length > 0;
-        });
-        if (exercise) {
-            mostRecentExercise = exercise;
-            mostRecentDate = new Date(log.date);
-            break;
-        }
-    }
+    const mostRecentExercise = getCoachSeason().latestByExercise.get(exerciseId);
     const modal = document.getElementById('historyModal');
     const title = document.getElementById('historyModalTitle');
     const content = document.getElementById('historyModalContent');
@@ -2497,7 +2257,7 @@ function showExerciseHistory(exerciseId) {
     if (!mostRecentExercise) {
         content.innerHTML = emptyStateHtml('📊', 'No history found for this exercise');
     } else {
-        const dateStr = formatDateFull(mostRecentDate);
+        const dateStr = formatDateFull(new Date(mostRecentExercise.date));
         let html = `<p class="history-date">Most recent: <strong>${dateStr}</strong></p>`;
         html += `<div class="m-t-12">`;
         let totalVolumeLbs = 0;
@@ -2522,6 +2282,7 @@ function showExerciseHistory(exerciseId) {
 function updateStats() {
     const todaysWorkout = getWorkoutData(WorkoutDate.getScheduleDayIndex(trainingPlanData));
     const snapshot = coach.getSeasonSnapshot({
+        season: getCoachSeason(),
         plannedExercises: todaysWorkout?.exercises || [],
         prWindowDays: 14,
         activityWindowDays: 7
@@ -2577,22 +2338,25 @@ function renderPlanView() {
 
 function togglePlanDay(day) { document.getElementById(`plan-${day}`).classList.toggle('expanded'); }
 
+let renderedLibrary;
 function renderLibrary() {
-    const exercisesList = getExerciseEntries().map(([id, data]) => ({ id, ...data }));
-    const categories = [...new Set(exercisesList.map(e => e.category))];
-
-    document.getElementById('muscleFilter').innerHTML = `
-        <span class="filter-chip ${!activeFilter ? 'active' : ''}" onclick="filterLibrary(null)">All</span>
-        ${categories.map(cat => `<span class="filter-chip ${activeFilter === cat ? 'active' : ''}" onclick="filterLibrary('${escapeInlineJsString(cat)}')">${escapeHtml(cat)}</span>`).join('')}`;
-
-    const searchTerm = document.getElementById('librarySearch')?.value?.toLowerCase() || '';
-    const filtered = exercisesList.filter(ex =>
-        (ex.name.toLowerCase().includes(searchTerm) || ex.muscles.some(m => m.toLowerCase().includes(searchTerm))) &&
-        (!activeFilter || ex.category === activeFilter)
+    const index = getExerciseIndex();
+    const term = document.getElementById('librarySearch').value.toLowerCase();
+    if (renderedLibrary?.catalog === exercisesData && renderedLibrary.filter === activeFilter) {
+        if (renderedLibrary.term === term) return;
+    } else {
+        document.getElementById('muscleFilter').innerHTML = `
+            <span class="filter-chip ${!activeFilter ? 'active' : ''}" onclick="filterLibrary(null)">All</span>
+            ${index.categories.map(cat => `<span class="filter-chip ${activeFilter === cat ? 'active' : ''}" onclick="filterLibrary('${escapeInlineJsString(cat)}')">${escapeHtml(cat)}</span>`).join('')}`;
+    }
+    renderedLibrary = { catalog: exercisesData, filter: activeFilter, term };
+    const filtered = index.entries.filter(row =>
+        (!activeFilter || row.data.category === activeFilter) &&
+        (row.name.includes(term) || row.muscles.some(muscle => muscle.includes(term)))
     );
 
-    document.getElementById('libraryGrid').innerHTML = filtered.map(ex => `
-        <div class="library-exercise" onclick="showExerciseInfo('${escapeInlineJsString(ex.id)}')">
+    document.getElementById('libraryGrid').innerHTML = filtered.map(({ id, data: ex }) => `
+        <div class="library-exercise" onclick="showExerciseInfo('${escapeInlineJsString(id)}')">
             <h4 class="library-exercise-name">${escapeHtml(ex.name)}</h4>
             <p class="library-exercise-muscles">${escapeHtml(ex.muscles.join(' • '))}</p>
             <span class="library-exercise-category">${escapeHtml(ex.category)}</span>
@@ -2679,7 +2443,12 @@ function setupTabs() {
             document.querySelectorAll('.tab-content').forEach(tc => tc.style.display = 'none');
             if (tabName === 'workout') document.getElementById('workoutTab').style.display = 'block';
             else if (tabName === 'plan') { document.getElementById('planTab').style.display = 'block'; document.getElementById('planTab').classList.add('active'); }
-            else if (tabName === 'library') { document.getElementById('libraryTab').style.display = 'block'; document.getElementById('libraryTab').classList.add('active'); }
+            else if (tabName === 'library') {
+                const library = document.getElementById('libraryTab');
+                library.style.display = 'block';
+                library.classList.add('active');
+                renderLibrary();
+            }
             else if (tabName === 'history') { document.getElementById('historyTab').style.display = 'block'; renderFullHistory(); }
         });
     });
@@ -2732,8 +2501,8 @@ function searchManualExercises() {
         return;
     }
 
-    const matches = getExerciseEntries()
-        .filter(([id, data]) => data.name.toLowerCase().includes(query))
+    const matches = getExerciseIndex().entries
+        .filter(row => row.name.includes(query))
         .slice(0, 10);
 
     if (matches.length === 0) {
@@ -2741,7 +2510,7 @@ function searchManualExercises() {
         return;
     }
 
-    resultsContainer.innerHTML = matches.map(([id, data]) => `
+    resultsContainer.innerHTML = matches.map(({ id, data }) => `
         <div class="history-set" style="cursor: pointer; border-left: 3px solid var(--accent-secondary);" onclick="selectManualExercise('${escapeInlineJsString(id)}')">
             <div class="set-info">
                 <span class="set-weight">${escapeHtml(data.name)}</span>
@@ -2853,7 +2622,7 @@ async function finalizeManualLogSave(exercises) {
 
     let success = false;
     try {
-        success = await saveWorkoutLog(log, ['logs', 'stats']);
+        success = await saveWorkoutLog(log);
     } finally {
         isSaving = false;
         if (!success) {

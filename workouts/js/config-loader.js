@@ -1,6 +1,48 @@
 (function (root) {
     'use strict';
 
+    const CONFIG_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
+
+    // App-managed config cache. This is intentionally separate from workoutProgress,
+    // which is the unsaved workout draft cache and keeps its own 48-hour lifecycle.
+    function getUserConfigCacheKey(configId) {
+        const email = (root.currentUser?.email || '').trim().toLowerCase();
+        return `seans-log:user-config:${email}:${configId}:v1`;
+    }
+
+    function readCachedUserConfig(configId) {
+        try {
+            const raw = root.localStorage.getItem(getUserConfigCacheKey(configId));
+            if (!raw) return null;
+            const cached = JSON.parse(raw);
+            if (!cached || typeof cached.cachedAt !== 'number' || cached.data === undefined) return null;
+            return {
+                data: cached.data,
+                isFresh: Date.now() - cached.cachedAt < CONFIG_CACHE_TTL
+            };
+        } catch (error) {
+            console.warn(`Ignoring invalid cached config for ${configId}:`, error);
+            return null;
+        }
+    }
+
+    function writeCachedUserConfig(configId, data) {
+        try {
+            root.localStorage.setItem(getUserConfigCacheKey(configId), JSON.stringify({
+                cachedAt: Date.now(),
+                data
+            }));
+        } catch (error) {
+            console.warn(`Could not cache config for ${configId}:`, error);
+        }
+    }
+
+    async function fetchSeedConfig(jsonPath) {
+        const response = await root.fetch(jsonPath);
+        if (!response.ok) throw new Error(`Failed to load ${jsonPath}: HTTP ${response.status}`);
+        return response.json();
+    }
+
     function getVersionKey(configId, jsonPath) {
         if (configId === 'trainingPlan' && jsonPath === 'training-plan.json') return 'lastGeneratedAt';
         if (configId === 'progressionPlan' && jsonPath === 'progression-plan.json') return 'lastUpdatedDate';
@@ -97,10 +139,42 @@
                 return fetchSeed(jsonPath);
             }
         }
-        return { load };
+        // Editing requires a confirmed transaction, even with a fresh cache.
+        async function loadForEditor() {
+            try {
+                const data = await load('trainingPlan', 'training-plan.json', { forceRefresh: true });
+                return { data, writable: true };
+            } catch (error) {
+                const cached = readCache('trainingPlan');
+                if (!cached) throw new Error('Could not confirm the server training plan. Saving is disabled until you reload online.', { cause: error });
+                return { data: cached.data, writable: false,
+                    reason: 'Server refresh failed. Cached plan is read-only until you reload online.' };
+            }
+        }
+        return { load, loadForEditor };
     }
 
-    const api = { create, prepareBundledConfigWrite };
+    function assertReady() {
+        if (!root.currentUser?.email) throw new Error('Sign in before syncing Firebase config.');
+        if (!root.getUserConfigDocRef || !root.firebaseDb || !root.firebaseGetDoc ||
+            !root.firebaseSetDoc || !root.firebaseRunTransaction) {
+            throw new Error('Firebase config helpers are not ready yet.');
+        }
+    }
+
+    function forPage({ allowUnversionedCacheOnSeedFailure = false } = {}) {
+        return create({
+            readCache: readCachedUserConfig, writeCache: writeCachedUserConfig, fetchSeed: fetchSeedConfig,
+            getRef: id => root.getUserConfigDocRef(id),
+            getDoc: ref => root.firebaseGetDoc(ref),
+            setDoc: (ref, data) => root.firebaseSetDoc(ref, data),
+            runTransaction: operation => root.firebaseRunTransaction(root.firebaseDb, operation),
+            assertReady, allowUnversionedCacheOnSeedFailure
+        });
+    }
+
+    const api = { create, forPage, prepareBundledConfigWrite, assertReady,
+        readCachedUserConfig, writeCachedUserConfig, fetchSeedConfig };
     root.WorkoutConfigLoader = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

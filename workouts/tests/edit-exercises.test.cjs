@@ -19,7 +19,8 @@ function harness() {
     const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const context = vm.createContext({
         ...require('../js/workout-logic.js'),
-        editingLogData: null, isSaving: false, pendingWorkoutData: null, workoutLogs: [original], WorkoutDate,
+        ...require('../js/workout-history.js'), activeSeason: { startDate: '2026-09-01' },
+        editingLogData: null, isSaving: false, pendingWorkoutData: null, recordHistoryLogs: [original], WorkoutDate,
         document: { getElementById(id) {
             if (!elements.has(id)) elements.set(id, {
                 value: '', innerHTML: '', textContent: '', style: {}, dataset: {}, open: false, disabled: false,
@@ -28,18 +29,18 @@ function harness() {
             });
             return elements.get(id);
         } },
-        getExerciseEntries: () => Object.entries(exercises), getExerciseForUI: id => ({ id, ...exercises[id] }),
-        findSeasonLog: id => context.workoutLogs.find(log => log.id === id), formatDateFull: date => date.toISOString(),
+        exercisesData: exercises, exerciseIndex: null, getExerciseForUI: id => ({ id, ...exercises[id] }),
+        findSeasonLog: id => context.recordHistoryLogs.find(log => log.id === id), formatDateFull: date => date.toISOString(),
         escapeHtml: escape, escapeAttr: escape, escapeInlineJsString: escape,
         displayWeight: kg => Math.round(kg / 0.45359237), lbsToKg: lbs => lbs * 0.45359237,
         closeModal: id => modals.push(`close:${id}`), openModal: id => modals.push(`open:${id}`),
         showNotification: () => { throw new Error('Unexpected notification'); },
         saveToFirebase: async (log, options) => { saves.push({ log: clone(log), options }); return true; },
-        compareLogIds: (a, b) => String(a) === String(b), upsertRecordHistoryLog() {}, invalidateStatsCache() {},
+        compareLogIds: (a, b) => String(a) === String(b), refreshUI() {},
         renderRecentLogs() {}, updateStats() {}, renderFullHistory() {}, console,
         showButtonSuccess: (btn, text, time, callback) => callback()
     });
-    for (const name of ['loadWorkoutForEditing', 'renderEditExercises',
+    for (const name of ['getExerciseIndex', 'searchAvailableExercises', 'getExercise', 'loadWorkoutForEditing', 'renderEditExercises',
         'renderEditExercisePicker', 'addExerciseToEdit', 'addEditSet', 'removeEditSet', 'updateEditExerciseData',
         'removeExerciseFromEdit', 'closeEditModal', 'saveEditedWorkout', 'finalizeEditedWorkoutSave',
         'confirmCompleteWorkout', 'closeZeroRepsModal']) {
@@ -131,7 +132,7 @@ test('save persists added exercises and sets to the original log with its date a
     assert.equal(log.exercises[1].sets.length, 2);
     assert.ok(Math.abs(log.exercises[1].sets[0].weight - 130 * 0.45359237) < 0.000001);
     assert.equal(log.exercises[1].sets[1].reps, 8);
-    assert.equal(h.context.workoutLogs[0].exercises.length, 2);
+    assert.equal(h.context.recordHistoryLogs[0].exercises.length, 2);
     assert.equal(h.context.editingLogData, null);
 });
 

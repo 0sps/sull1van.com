@@ -16,7 +16,6 @@
             --bg-tertiary: #16161a;
             --accent-primary: #ff3d00;
             --accent-secondary: #ff6d3d;
-            --accent-tertiary: #ffbb00;
             --accent-glow: rgba(255, 61, 0, 0.35);
             --text-primary: #ffffff;
             --text-secondary: #a0a0ab;
@@ -1024,57 +1023,15 @@
     <script src="js/config.js"></script>
     <script src="js/workout-date.js"></script>
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-app.js";
-        import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-auth.js";
-        import { getFirestore, getDocFromServer, collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, limit, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js";
-
-        // CONFIGURATION
-        const firebaseConfig = {
-            apiKey: "AIzaSyCGi3JKROngwpfXWqLIwRLrt1u3FEA7eNc",
-            authDomain: window.location.hostname === 'sull1van.com' ? 'sull1van.com' : 'workout-c7be0.firebaseapp.com',
-            projectId: "workout-c7be0",
-            storageBucket: "workout-c7be0.firebasestorage.app",
-            messagingSenderId: "625595909146",
-            appId: "1:625595909146:web:c9808282e5a4c3ad0cbda3"
-        };
-
-        // INITIALIZE FIREBASE
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        window.WorkoutConfig.configure({ db, doc, getDocFromServer });
+        import { commitWorkout } from './js/workout-storage.js';
+        import { startWorkoutPage, db, runTransaction, getWorkoutDocRef, getWorkoutCollectionRef } from './js/workout-firebase.js';
+        import { getDocs, query, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/11.2.0/firebase-firestore.js';
 
         // GLOBAL REFERENCES
         let currentLogs = [];
-        let lastRenderedLogs = [];
-        let selectedLogIds = new Set();
+        const selectedLogIds = new Set();
         let activeLogId = null;
         let exerciseLibrary = {};
-        let currentUser = null;
-        const ADMIN_EMAIL = 'sspsful@gmail.com';
-
-        function getUserEmailKey(user) {
-            return (user?.email || '').trim().toLowerCase();
-        }
-
-        async function ensureUserProfile(user) {
-            const email = getUserEmailKey(user);
-            if (!email) throw new Error('Authenticated user is missing an email address.');
-            await setDoc(doc(db, 'users', email), {
-                email,
-                displayName: user.displayName || '',
-                photoURL: user.photoURL || '',
-                lastLoginAt: new Date().toISOString()
-            }, { merge: true });
-        }
-
-        function getWorkoutCollectionRef() {
-            return collection(db, 'users', getUserEmailKey(currentUser), 'workouts');
-        }
-
-        function getWorkoutDocRef(logId) {
-            return doc(db, 'users', getUserEmailKey(currentUser), 'workouts', logId.toString());
-        }
 
         window.addEventListener('exercises-updated', ({ detail }) => { exerciseLibrary = detail; });
 
@@ -1087,21 +1044,7 @@
             }
         }
 
-        // AUTH GUARD
-        onAuthStateChanged(auth, async (user) => {
-            if (!user) {
-                window.location.href = 'index.html';
-            } else if ((user.email || '').toLowerCase() !== ADMIN_EMAIL || !user.emailVerified) {
-                window.location.href = 'app.html';
-            } else {
-                currentUser = user;
-                document.getElementById('userEmail').textContent = user.email || '';
-                ensureUserProfile(user).catch((error) => {
-                    console.warn('Could not update user profile metadata:', error);
-                });
-                loadExerciseLibrary();
-            }
-        });
+        startWorkoutPage(loadExerciseLibrary, { unauthorized: 'app.html' });
 
         // UI HELPERS
         function showLoading(show, message = "Processing...") {
@@ -1134,10 +1077,6 @@
             }[char]));
         }
 
-        function escapeJsString(value) {
-            return String(value ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        }
-
         function parseDateInputAsLocalDate(value, endOfDay = false) {
             const parts = String(value || '').split('-').map(Number);
             if (parts.length !== 3 || parts.some(part => !Number.isInteger(part))) {
@@ -1165,142 +1104,115 @@
         }
 
         // FIREBASE OPERATIONS
-        window.loadLogs = async function (limitCount) {
+        async function fetchLogs(message, ...constraints) {
+            showLoading(true, message);
+            setSyncStatus('Syncing');
             try {
-                showLoading(true, `Fetching last ${limitCount || 'all'} logs...`);
-                setSyncStatus('Syncing');
-
-                let q = query(getWorkoutCollectionRef(), orderBy('date', 'desc'));
-                if (limitCount > 0) q = query(q, limit(limitCount));
-
+                const q = query(getWorkoutCollectionRef(), orderBy('date', 'desc'), ...constraints);
                 const snapshot = await getDocs(q);
                 currentLogs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 selectedLogIds.clear();
-
-                renderLogList(currentLogs);
+                renderLogList();
                 showToast(`Loaded ${currentLogs.length} logs`);
                 setSyncStatus('Synced');
             } catch (err) {
                 console.error(err);
-                showToast("Fetch failed", "error");
+                showToast('Fetch failed', 'error');
                 setSyncStatus('Error');
             } finally {
                 showLoading(false);
             }
         }
 
-        window.loadByDate = async function () {
-            const start = document.getElementById('startDate').value;
-            const end = document.getElementById('endDate').value;
+        window.loadLogs = count => count > 0
+            ? fetchLogs(`Fetching last ${count} logs...`, limit(count))
+            : fetchLogs('Fetching all logs...');
 
-            if (!start || !end) {
-                showToast("Select both dates", "error");
+        window.loadByDate = function () {
+            const start = parseDateInputAsLocalDate(document.getElementById('startDate').value);
+            const end = parseDateInputAsLocalDate(document.getElementById('endDate').value, true);
+            if (!start || !end || !(start <= end)) {
+                showToast('Select a valid date range', 'error');
                 return;
             }
+            return fetchLogs('Searching date range...',
+                where('date', '>=', start.toISOString()), where('date', '<=', end.toISOString()));
+        };
 
-            try {
-                showLoading(true, "Searching date range...");
-                const startDate = parseDateInputAsLocalDate(start);
-                const endDate = parseDateInputAsLocalDate(end, true);
-
-                if (!startDate || !endDate) {
-                    showToast("Invalid date range", "error");
-                    return;
-                }
-
-                const startISO = startDate.toISOString();
-                const endISO = endDate.toISOString();
-
-                const q = query(
-                    getWorkoutCollectionRef(),
-                    where('date', '>=', startISO),
-                    where('date', '<=', endISO),
-                    orderBy('date', 'desc')
-                );
-
-                const snapshot = await getDocs(q);
-                currentLogs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                selectedLogIds.clear();
-
-                renderLogList(currentLogs);
-                showToast(`Found ${currentLogs.length} logs`);
-            } catch (err) {
-                console.error(err);
-                showToast("Search failed", "error");
-            } finally {
-                showLoading(false);
+        const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+        const timeFormat = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit' });
+        // Saves replace log objects, so cached labels and search text expire with each old record.
+        const rowDetails = new WeakMap();
+        function detailsFor(log) {
+            if (!rowDetails.has(log)) {
+                const date = new Date(log.date);
+                const valid = Number.isFinite(date.getTime());
+                rowDetails.set(log, {
+                    day: valid ? dayFormat.format(date) : 'Invalid Date',
+                    time: valid ? timeFormat.format(date) : '',
+                    search: [log.workoutName, log.id, log.date].join('\n').toLowerCase()
+                });
             }
+            return rowDetails.get(log);
         }
 
-        function renderLogList(logs) {
+        function renderLogList() {
             const list = document.getElementById('logList');
-            lastRenderedLogs = logs;
-            updateSelectionControls();
-
-            if (logs.length === 0) {
-                list.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-muted);">No logs found matching criteria</div>';
-                return;
-            }
-
-            list.innerHTML = logs.map(log => {
-                const logId = log.id.toString();
+            list.innerHTML = currentLogs.map(log => {
+                const logId = String(log.id);
                 const safeId = escapeHtml(logId);
-                const jsId = escapeHtml(escapeJsString(logId));
                 const isSelected = selectedLogIds.has(logId);
-                const date = new Date(log.date);
-                const dateStr = date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-                const timeStr = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-
+                const { day, time } = detailsFor(log);
                 return `
-                    <div class="log-item ${activeLogId?.toString() === logId ? 'active' : ''} ${isSelected ? 'selected' : ''}" data-log-id="${safeId}" onclick="selectLog('${jsId}')">
-                        <div class="log-item-date">
-                            ${dateStr}
-                            <span class="log-item-time">${timeStr}</span>
-                        </div>
+                    <div class="log-item ${activeLogId === logId ? 'active' : ''} ${isSelected ? 'selected' : ''}" data-log-id="${safeId}" onclick="selectLog(this.dataset.logId)">
+                        <div class="log-item-date">${day}<span class="log-item-time">${time}</span></div>
                         <div class="log-item-info">
                             <span class="log-item-name">${escapeHtml(log.workoutName || 'Unknown Workout')}</span>
-                            <input type="checkbox" class="log-select" aria-label="Select ${escapeHtml(log.workoutName || 'workout log')}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleLogSelection(event, '${jsId}')">
+                            <input type="checkbox" class="log-select" aria-label="Select ${escapeHtml(log.workoutName || 'workout log')}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleLogSelection(this)">
                         </div>
                         <div class="log-item-id"># ${safeId}</div>
                     </div>
                 `;
-            }).join('');
-        }
-
-        window.filterLogs = function () {
-            const query = document.getElementById('logSearch').value.toLowerCase();
-            const filtered = currentLogs.filter(log =>
-                String(log.workoutName ?? '').toLowerCase().includes(query) ||
-                log.id.toString().toLowerCase().includes(query) ||
-                String(log.date ?? '').toLowerCase().includes(query)
-            );
-            renderLogList(filtered);
-        }
-
-        window.toggleLogSelection = function (event, id) {
-            const logId = id.toString();
-            if (event.target.checked) selectedLogIds.add(logId);
-            else selectedLogIds.delete(logId);
-
-            const row = event.target.closest('.log-item');
-            if (row) row.classList.toggle('selected', event.target.checked);
+            }).join('') + '<div id="noLogMatches" hidden>No logs found matching criteria</div>';
+            filterLogs();
             updateSelectionControls();
         }
 
-        window.selectVisibleLogs = function () {
-            if (lastRenderedLogs.length === 0) {
-                showToast("No visible logs to select", "error");
-                return;
-            }
-
-            lastRenderedLogs.forEach(log => selectedLogIds.add(log.id.toString()));
-            renderLogList(lastRenderedLogs);
+        // Keep each row in place while searching or selecting. Rebuild only after data changes.
+        function filterLogs() {
+            const term = document.getElementById('logSearch').value.toLowerCase();
+            let matches = 0;
+            document.querySelectorAll('#logList .log-item').forEach((row, index) => {
+                const visible = detailsFor(currentLogs[index]).search.includes(term);
+                if (row.hidden !== !visible) row.hidden = !visible;
+                if (visible) matches++;
+            });
+            const empty = document.getElementById('noLogMatches');
+            if (empty) empty.hidden = matches > 0;
         }
+        window.filterLogs = filterLogs;
 
-        window.clearSelectedLogs = function () {
-            selectedLogIds.clear();
-            renderLogList(lastRenderedLogs);
+        window.toggleLogSelection = function (input) {
+            const row = input.closest('.log-item');
+            if (input.checked) selectedLogIds.add(row.dataset.logId);
+            else selectedLogIds.delete(row.dataset.logId);
+            row.classList.toggle('selected', input.checked);
+            updateSelectionControls();
+        };
+
+        function setSelection(selectVisible) {
+            const rows = document.querySelectorAll(selectVisible ? '.log-item:not([hidden])' : '.log-item.selected');
+            if (selectVisible && !rows.length) return showToast('No visible logs to select', 'error');
+            if (!selectVisible) selectedLogIds.clear();
+            rows.forEach(row => {
+                if (selectVisible) selectedLogIds.add(row.dataset.logId);
+                row.classList.toggle('selected', selectVisible);
+                row.querySelector('.log-select').checked = selectVisible;
+            });
+            updateSelectionControls();
         }
+        window.selectVisibleLogs = () => setSelection(true);
+        window.clearSelectedLogs = () => setSelection(false);
 
         window.downloadSelectedLogs = function () {
             const selectedLogs = currentLogs.filter(log => selectedLogIds.has(log.id.toString()));
@@ -1327,9 +1239,9 @@
         }
 
         window.selectLog = function (id) {
-            activeLogId = id;
-            const log = currentLogs.find(l => l.id.toString() === id.toString());
+            const log = currentLogs.find(l => String(l.id) === String(id));
             if (!log) return;
+            activeLogId = String(id);
 
             // Highlight in sidebar
             document.querySelectorAll('.log-item').forEach(item => {
@@ -1401,8 +1313,6 @@
                 updatedData.date = new Date(updatedData.date).toISOString();
                 updatedData.date = WorkoutDate.assertNotFuture(WorkoutDate.fromInputValue(document.getElementById('editorWorkoutDate').value, updatedData.date));
                 const originalId = editor.dataset.originalId;
-                const originalRevision = editor.dataset.originalRevision === '' ? null : Number(editor.dataset.originalRevision);
-                const originalUpdatedAt = editor.dataset.originalUpdatedAt || null;
 
                 if (!updatedData || typeof updatedData !== 'object' || Array.isArray(updatedData)) {
                     throw new Error("Root value must be a JSON object");
@@ -1421,7 +1331,7 @@
                 const report = runValidation(updatedData);
                 window._pendingSaveData = updatedData;
                 window._pendingOriginalId = originalId;
-                window._pendingBaseVersion = { revision: originalRevision, updatedAt: originalUpdatedAt };
+                window._pendingBaseVersion = getEditorVersion();
 
                 if (report.error) {
                     showValidationModal(report.error);
@@ -1544,64 +1454,20 @@
             document.getElementById('validationModalOverlay').style.display = 'none';
         }
 
-        class WorkoutEditorConflictError extends Error {
-            constructor(message = 'This workout changed after the editor loaded it.') {
-                super(message);
-                this.name = 'WorkoutEditorConflictError';
-            }
-        }
+        const workoutStore = { firebaseDb: db, firebaseRunTransaction: runTransaction, getWorkoutDocRef };
 
-        class WorkoutDestinationExistsError extends Error {
-            constructor() {
-                super('A workout already exists with that ID. Choose a different ID.');
-                this.name = 'WorkoutDestinationExistsError';
-            }
-        }
-
-        function assertEditorVersionMatches(remote, baseVersion) {
-            const remoteRevision = Number.isInteger(remote?.revision) ? remote.revision : null;
-            const baseRevision = Number.isInteger(baseVersion?.revision) ? baseVersion.revision : null;
-            if (baseRevision !== null) {
-                if (remoteRevision !== baseRevision) throw new WorkoutEditorConflictError();
-                return remoteRevision;
-            }
-            if (remoteRevision !== null || (remote?.updatedAt || null) !== (baseVersion?.updatedAt || null)) {
-                throw new WorkoutEditorConflictError();
-            }
-            return null;
+        function getEditorVersion() {
+            const { originalRevision, originalUpdatedAt } = document.getElementById('jsonEditor').dataset;
+            return { revision: originalRevision === '' ? null : Number(originalRevision), updatedAt: originalUpdatedAt || null };
         }
 
         async function executeSave(data, originalId, baseVersion) {
-            showLoading(true, "Saving to Firebase...");
+            showLoading(true, 'Saving to Firebase...');
             try {
-                data = { ...data, date: WorkoutDate.assertNotFuture(data.date) };
-                const nextId = data.id.toString();
-                const previousId = originalId.toString();
-                const previousRef = getWorkoutDocRef(previousId);
-                const nextRef = getWorkoutDocRef(nextId);
-                const dataToSave = await runTransaction(db, async (transaction) => {
-                    const previousSnapshot = await transaction.get(previousRef);
-                    let nextSnapshot = null;
-                    if (nextId !== previousId) {
-                        nextSnapshot = await transaction.get(nextRef);
-                    }
-
-                    if (!previousSnapshot.exists()) {
-                        throw new WorkoutEditorConflictError('The source workout no longer exists. Reload before saving.');
-                    }
-                    const previousData = previousSnapshot.data();
-                    const previousRevision = assertEditorVersionMatches(previousData, baseVersion);
-                    if (nextSnapshot?.exists()) throw new WorkoutDestinationExistsError();
-
-                    const savedData = {
-                        ...data,
-                        revision: (previousRevision || 0) + 1,
-                        updatedAt: new Date().toISOString()
-                    };
-                    transaction.set(nextRef, savedData);
-                    if (nextId !== previousId) transaction.delete(previousRef);
-                    return savedData;
-                });
+                const dataToSave = { ...data, date: WorkoutDate.assertNotFuture(data.date) };
+                const nextId = String(data.id);
+                const previousId = String(originalId);
+                await commitWorkout(workoutStore, dataToSave, { originalId, baseVersion, requireExisting: true });
 
                 const wasActive = activeLogId?.toString() === previousId;
                 if (nextId !== previousId) {
@@ -1615,13 +1481,13 @@
                 else currentLogs.unshift(dataToSave);
                 currentLogs.sort((a, b) => new Date(b.date) - new Date(a.date));
 
-                renderLogList(currentLogs);
+                renderLogList();
                 if (wasActive) selectLog(nextId);
                 showToast("Log saved successfully");
                 if (wasActive) document.getElementById('validationMsg').textContent = "";
             } catch (err) {
                 console.error(err);
-                if (err instanceof WorkoutDestinationExistsError || err instanceof WorkoutEditorConflictError || err.code === 'invalid-workout-date') {
+                if (err.isStaleWrite || err.code === 'workout-id-taken' || err.code === 'invalid-workout-date') {
                     showToast(err.message, "error");
                     if (activeLogId?.toString() === originalId.toString()) {
                         document.getElementById('validationMsg').textContent = err.message;
@@ -1688,7 +1554,7 @@
         function restoreDeletedLog(log) {
             if (!currentLogs.some(entry => entry.id.toString() === log.id.toString())) currentLogs.push(log);
             currentLogs.sort((a, b) => new Date(b.date) - new Date(a.date));
-            renderLogList(currentLogs);
+            renderLogList();
             if (!activeLogId) selectLog(log.id);
         }
 
@@ -1700,32 +1566,48 @@
             document.getElementById('workoutDateEditor').style.display = 'none';
         }
 
+        function removeDeletedLog(id) {
+            currentLogs = currentLogs.filter(log => String(log.id) !== id);
+            if (activeLogId === id) clearLogEditor();
+            selectedLogIds.delete(id);
+            renderLogList();
+        }
+
         window.triggerDeleteWithUndo = function () {
             if (!activeLogId || !canQueueAction()) return;
-            const id = activeLogId;
+            const id = String(activeLogId);
             const source = currentLogs.find(log => log.id.toString() === id.toString());
             if (!source) return;
             const deletedLog = JSON.parse(JSON.stringify(source));
+            // A list refresh must not authorize deleting a newer version than the one opened.
+            const baseVersion = getEditorVersion();
             document.getElementById('deleteModalOverlay').style.display = 'none';
             currentLogs = currentLogs.filter(log => log.id.toString() !== id.toString());
             clearLogEditor();
-            renderLogList(currentLogs);
+            renderLogList();
             queueAction({ type: 'delete', undo() {
                 restoreDeletedLog(deletedLog);
                 showToast('Deletion undone!');
             } }, async () => {
                 try {
                     showLoading(true, 'Deleting from Firebase...');
-                    await deleteDoc(getWorkoutDocRef(id));
-                    currentLogs = currentLogs.filter(log => log.id.toString() !== id.toString());
-                    if (activeLogId?.toString() === id.toString()) clearLogEditor();
-                    selectedLogIds.delete(id.toString());
-                    renderLogList(currentLogs);
+                    await commitWorkout(workoutStore, deletedLog, { remove: true, baseVersion });
+                    removeDeletedLog(id);
                     showToast('Log permanently deleted');
                 } catch (error) {
                     console.error(error);
-                    restoreDeletedLog(deletedLog);
-                    showToast('Deletion failed', 'error');
+                    if (!error.isStaleWrite) {
+                        restoreDeletedLog(deletedLog);
+                        showToast('Deletion failed', 'error');
+                    } else if (error.remote) {
+                        // Use the version read by the rejected transaction without a second read.
+                        currentLogs = currentLogs.filter(log => String(log.id) !== id);
+                        restoreDeletedLog({ ...error.remote, id });
+                        showToast('Workout changed. Deletion canceled and latest version loaded.', 'error');
+                    } else {
+                        removeDeletedLog(id);
+                        showToast(error.message, 'error');
+                    }
                 } finally {
                     showLoading(false);
                 }
@@ -1746,21 +1628,10 @@
         }
 
         window.discardChanges = function () {
-            if (!activeLogId) return;
-            const log = currentLogs.find(l => l.id.toString() === activeLogId.toString());
-            if (log) {
-                document.getElementById('jsonEditor').value = JSON.stringify(log, null, 4);
-                document.getElementById('editorWorkoutDate').max = WorkoutDate.toInputValue(new Date().toISOString());
-                document.getElementById('editorWorkoutDate').value = WorkoutDate.toInputValue(log.date);
-                document.getElementById('validationMsg').textContent = "";
-                showToast("Changes discarded");
-            }
-        }
-
-        window.logout = async function () {
-            await signOut(auth);
-            window.location.href = 'index.html';
-        }
+            if (!currentLogs.some(log => String(log.id) === activeLogId)) return;
+            selectLog(activeLogId);
+            showToast('Changes discarded');
+        };
 
         // Global Event Handlers
         document.getElementById('jsonEditor').addEventListener('keydown', function (e) {

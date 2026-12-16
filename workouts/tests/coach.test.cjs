@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
-const window = {};
+const window = { WorkoutDate: require('../js/workout-date.js') };
 const context = vm.createContext({ window });
 for (const file of ['strength.js', 'coach.js', 'records.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'js', file), 'utf8'), context);
@@ -194,6 +194,8 @@ function pageContext(page, names, bindings) {
         }
     };
     const sandbox = vm.createContext({ Date: FixedDate, document, elements, lbsToKg, kgToLbs: kg => kg / 0.45359237, displayWeight,
+        getCurrentCoachTarget: key => bindings.activeProgressionTargets[key],
+        getCoachSeason: () => bindings.coach.createSeason(),
         trainingPlanData: null, workoutForDay: require('../js/workout-logic.js').workoutForDay,
         formatWeightLbs: kg => `${displayWeight(kg)} lbs`, DateFormats: { SHORT: {}, LONG: {} }, ...bindings });
     vm.runInContext(fs.readFileSync(path.join(root, 'js/workout-date.js'), 'utf8'), sandbox);
@@ -857,4 +859,92 @@ test('future-history filtering retains records at the exact current instant', ()
     });
     assert.equal(tracker.getSeasonLogs().length, 1);
     assert.equal(tracker.evaluateExercise('lift', log('2026-09-29', [8], 90).exercises[0].sets).isPR, false);
+});
+
+test('the catalog Epley formula matches the parser at single reps and the result limit', () => {
+    const { evaluateFormula } = window.WorkoutStrength;
+    for (const [weight, reps] of [[100, 1], [22.5, 20], [50000, 30], [50001, 30], [0, 8], [100, 0], [1e300, 1e300]]) {
+        assert.equal(evaluateFormula('w*(1+(r/30))', weight, reps),
+            evaluateFormula('w * (1 + (r / 30))', weight, reps));
+    }
+});
+
+test('one season index merges repeated lifts, shares prescriptions and distinguishes rep ranges and set counts', () => {
+    let reads = 0;
+    const workout = log('2026-09-28', [10]);
+    workout.exercises.push({ exerciseId: 'lift', sets: [{ reps: 10, weight: lbsToKg(120) }] });
+    workout.exercises.push({ id: 'other', sets: [{ reps: 8, weight: 20, isWarmup: true }] });
+    const coach = window.WorkoutCoach.create({
+        getWorkoutLogs: () => { reads++; return [workout]; },
+        getSeasonStartDate: () => '2026-09-01', getNow: () => now, lbsToKg, displayWeight
+    });
+    const season = coach.createSeason();
+    const card = coach.getProgressionTarget('lift', '8-10', { sets: 3 }, season);
+    const { workoutAdvice } = coach.getSeasonSnapshot({ season, plannedExercises: [
+        { id: 'lift', reps: '8-10', sets: 3 }, { id: 'other', reps: '8-10', sets: 3 }
+    ] });
+    assert.equal(workoutAdvice.find(item => item.exerciseId === 'lift').sessions, card.sessions);
+    assert.equal(workoutAdvice.find(item => item.exerciseId === 'other').sessions[0].workingSets.length, 0);
+    assert.equal(card.sessions.length, 1);
+    assert.equal(card.sessions[0].workingSets.length, 2);
+    assert.equal(card.targetWeightDisplay, 120);
+    assert.equal(card.action, 'repeat');
+    assert.equal(coach.getProgressionTarget('lift', '8-10', { sets: 4 }, season).action, 'incomplete');
+    assert.notEqual(coach.getProgressionTarget('lift', '8-12', { sets: 3 }, season).targetWeightDisplay, 120);
+    assert.equal(reads, 1);
+});
+
+test('modal chart uses the full fourteen-day history with a fresh clock and no extra history reads', () => {
+    let reads = 0;
+    let clock = now;
+    const coach = window.WorkoutCoach.create({
+        getWorkoutLogs: () => {
+            reads++;
+            return [log('2026-09-28'), log('2026-09-26'), log('2026-09-24'),
+                log('2026-09-15T12:00:00Z'), log('2026-09-14'), log('2026-09-25', [10], 60, { isWarmup: true })];
+        },
+        getSeasonStartDate: () => '2026-09-01', getNow: () => clock, lbsToKg, displayWeight
+    });
+    const target = recommend(coach);
+    assert.equal(target.recentSessions.length, 2);
+    assert.equal(coach.getRecentProgressionSessions(target).length, 4);
+    clock = new Date(now.getTime() + 1);
+    assert.equal(coach.getRecentProgressionSessions(target).length, 3);
+    assert.equal(reads, 1);
+});
+
+test('logger refreshes modal targets after history, catalog, plan, season or local day changes', () => {
+    let date = '2026-09-29';
+    const planned = { exerciseId: 'lift', sets: 3, reps: '8-10' };
+    const page = pageContext('js/workout-app.js', ['getCoachSeason', 'getCurrentCoachTarget'], {
+        activeProgressionTargets: { key: { exerciseId: 'lift' } },
+        cachedCoachSeason: null, getLocalDateKey: () => date,
+        recordHistoryLogs: [log('2026-09-28', [10, 10], 110)], recordHistoryReady: true,
+        activeSeason: { startDate: '2026-09-01' }, exercisesData: {},
+        progressionPlanData: {}, trainingPlanData: {}, getCurrentWorkout: () => ({ exercises: [planned] })
+    });
+    page.coach = window.WorkoutCoach.create({
+        getWorkoutLogs: () => page.recordHistoryLogs,
+        getSeasonStartDate: () => page.activeSeason.startDate,
+        getExerciseData: id => page.exercisesData[id],
+        getProgressionPlan: () => page.progressionPlanData,
+        getNow: () => now, lbsToKg, displayWeight
+    });
+    const first = page.getCurrentCoachTarget('key');
+    assert.equal(first.targetWeightDisplay, 110);
+    assert.equal(page.getCurrentCoachTarget('key'), first);
+    page.recordHistoryLogs = [log('2026-09-28', [10, 10], 150)];
+    const edited = page.getCurrentCoachTarget('key');
+    assert.equal(edited.targetWeightDisplay, 150);
+    date = '2026-09-30';
+    const nextDay = page.getCurrentCoachTarget('key');
+    assert.notEqual(nextDay, edited);
+    page.trainingPlanData = { schedule: [] };
+    assert.notEqual(page.getCurrentCoachTarget('key'), nextDay);
+    page.progressionPlanData = { recommendationDefaults: { repRange: '8-12' } };
+    assert.equal(page.getCurrentCoachTarget('key').repRange.max, 12);
+    page.activeSeason = { startDate: '2026-09-29' };
+    assert.equal(page.getCurrentCoachTarget('key').action, 'baseline');
+    page.exercisesData = { lift: { '1repmaxformula': 'NONE' } };
+    assert.equal(page.getCurrentCoachTarget('key'), null);
 });

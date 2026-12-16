@@ -40,6 +40,20 @@
         return date.toISOString();
     }
 
+    function normalizeActiveSeason(data) {
+        const startDate = data?.startDate;
+        if (typeof startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return null;
+        if (toInputValue(startDate + 'T00:00:00').slice(0, 10) !== startDate) return null;
+        return { ...data, schemaVersion: Number(data.schemaVersion) || 1,
+            id: data.id || `season-${startDate}`, name: data.name || 'Current Season' };
+    }
+
+    // Count local calendar days, including midnight crossings on 23- and 25-hour days.
+    function calendarDaysBetween(start, end) {
+        const day = value => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+        return (day(end) - day(start)) / 86400000;
+    }
+
     function getScheduleDayIndex(plan, date = new Date()) {
         const length = plan?.cycleLengthDays;
         if (!Number.isInteger(length) || length < 1) return date.getDay();
@@ -47,13 +61,10 @@
         const anchor = new Date(plan.lastGeneratedAt || '');
         if (!Number.isFinite(anchor.getTime())) return 0;
 
-        // Count local calendar days so daylight saving changes cannot shift the rotation.
-        const calendarDay = value => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
-        const elapsedDays = (calendarDay(date) - calendarDay(anchor)) / 86400000;
-        return Math.max(0, elapsedDays) % length;
+        return Math.max(0, calendarDaysBetween(anchor, date)) % length;
     }
 
-    const api = { toInputValue, fromInputValue, assertNotFuture, getScheduleDayIndex };
+    const api = { toInputValue, fromInputValue, assertNotFuture, normalizeActiveSeason, calendarDaysBetween, getScheduleDayIndex };
     root.WorkoutDate = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

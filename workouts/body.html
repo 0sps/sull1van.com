@@ -681,40 +681,40 @@
             <div class="measurement-grid">
                 <div class="measurement-group">
                     <label>Weight (<span class="weight-unit-label">lbs</span>)</label>
-                    <input type="number" id="mWeight" placeholder="e.g. 185" step="0.1" min="0">
+                    <input type="number" id="mWeight" step="0.1" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Height (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mHeight" placeholder="e.g. 72" step="0.5" min="0" oninput="updateHeightDisplay()">
+                    <input type="number" id="mHeight" step="0.5" min="0" oninput="updateHeightDisplay()">
                     <div class="height-display" id="heightDisplay"></div>
                 </div>
                 <div class="measurement-group">
                     <label>Right Wrist (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mRightWrist" placeholder="e.g. 7.25" step="0.25" min="0">
+                    <input type="number" id="mRightWrist" step="0.25" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Waist (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mWaist" placeholder="e.g. 33" step="0.25" min="0">
+                    <input type="number" id="mWaist" step="0.25" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Left Bicep (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mLeftBicep" placeholder="e.g. 15.5" step="0.25" min="0">
+                    <input type="number" id="mLeftBicep" step="0.25" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Right Bicep (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mRightBicep" placeholder="e.g. 15.75" step="0.25" min="0">
+                    <input type="number" id="mRightBicep" step="0.25" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Chest (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mChest" placeholder="e.g. 42" step="0.25" min="0">
+                    <input type="number" id="mChest" step="0.25" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Left Calf (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mLeftCalf" placeholder="e.g. 15" step="0.25" min="0">
+                    <input type="number" id="mLeftCalf" step="0.25" min="0">
                 </div>
                 <div class="measurement-group">
                     <label>Right Calf (<span class="length-unit-label">in</span>)</label>
-                    <input type="number" id="mRightCalf" placeholder="e.g. 15.25" step="0.25" min="0">
+                    <input type="number" id="mRightCalf" step="0.25" min="0">
                 </div>
             </div>
             <button class="calc-btn" id="saveMeasurementsBtn" onclick="saveBodyMeasurements()">SAVE MEASUREMENTS</button>
@@ -801,18 +801,22 @@ let selectedMetric = 'weight';
 let cachedBodyData = null; // Array of measurement docs from Firebase
 let bodyChart = null; // Chart.js instance
 
-// Metric definitions
+// Examples and stored measurements use pounds and inches.
 const METRICS = {
-    weight:     { label: 'Weight',       unitImperial: 'lbs', unitMetric: 'kg',  type: 'weight' },
-    height:     { label: 'Height',       unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    rightWrist: { label: 'Right Wrist',  unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    waist:      { label: 'Waist',        unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    leftBicep:  { label: 'Left Bicep',   unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    rightBicep: { label: 'Right Bicep',  unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    chest:      { label: 'Chest',        unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    leftCalf:   { label: 'Left Calf',    unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
-    rightCalf:  { label: 'Right Calf',   unitImperial: 'in',  unitMetric: 'cm',  type: 'length' },
+    weight:     { label: 'Weight',      type: 'weight', example: 185 },
+    height:     { label: 'Height',      type: 'length', example: 72 },
+    rightWrist: { label: 'Right Wrist', type: 'length', example: 7.25, metricDigits: 1 },
+    waist:      { label: 'Waist',       type: 'length', example: 33 },
+    leftBicep:  { label: 'Left Bicep',  type: 'length', example: 15.5 },
+    rightBicep: { label: 'Right Bicep', type: 'length', example: 15.75 },
+    chest:      { label: 'Chest',       type: 'length', example: 42 },
+    leftCalf:   { label: 'Left Calf',   type: 'length', example: 15 },
+    rightCalf:  { label: 'Right Calf',  type: 'length', example: 15.25 }
 };
+
+function measurementInput(key) {
+    return document.getElementById(`m${key[0].toUpperCase()}${key.slice(1)}`);
+}
 
 // ============================================================================
 // UNIT CONVERSION
@@ -830,9 +834,9 @@ function convertToStorageUnits(value, type) {
     return value;
 }
 
-function convertFromStorageUnits(value, type) {
-    // Convert from storage units (lbs / inches) to current display units
-    if (currentUnits === 'imperial') return value;
+function convertFromStorageUnits(value, type, units = currentUnits) {
+    // Convert from storage units (lbs / inches) to the requested display units
+    if (units === 'imperial') return value;
     if (type === 'weight') return lbsToKg(value);
     if (type === 'length') return inToCm(value);
     return value;
@@ -850,51 +854,26 @@ function getDisplayUnit(type) {
 // ============================================================================
 function setUnits(units) {
     if (!['imperial', 'metric'].includes(units)) return;
-    if (units !== currentUnits) {
-        // Closed measurement modals retain their draft. Keep the physical values
-        // when changing display units, including every optional measurement.
-        for (const [key, metric] of Object.entries(METRICS)) {
-            const input = document.getElementById(`m${key[0].toUpperCase()}${key.slice(1)}`);
-            if (!input || input.value.trim() === '') continue;
-            const value = Number(input.value);
-            if (!Number.isFinite(value)) continue;
-            const storageValue = convertToStorageUnits(value, metric.type);
-            const converted = units === 'imperial' ? storageValue
-                : metric.type === 'weight' ? lbsToKg(storageValue) : inToCm(storageValue);
-            input.value = String(Number(converted.toFixed(10)));
-        }
+    for (const [key, metric] of Object.entries(METRICS)) {
+        const input = measurementInput(key);
+        const example = convertFromStorageUnits(metric.example, metric.type, units);
+        input.placeholder = 'e.g. ' + (units === 'metric' ? example.toFixed(metric.metricDigits ?? 0) : example);
+
+        // Closed modals retain a draft. Change display units without changing its physical values.
+        if (units === currentUnits || input.value.trim() === '') continue;
+        const value = Number(input.value);
+        if (!Number.isFinite(value)) continue;
+        const storageValue = convertToStorageUnits(value, metric.type);
+        const converted = convertFromStorageUnits(storageValue, metric.type, units);
+        input.value = String(Number(converted.toFixed(10)));
     }
     currentUnits = units;
     document.getElementById('unitImperial').classList.toggle('active', units === 'imperial');
     document.getElementById('unitMetric').classList.toggle('active', units === 'metric');
 
-    // Update all unit labels
-    const weightLabel = units === 'imperial' ? 'lbs' : 'kg';
-    const lengthLabel = units === 'imperial' ? 'in' : 'cm';
-    document.querySelectorAll('.weight-unit-label').forEach(el => el.textContent = weightLabel);
-    document.querySelectorAll('.length-unit-label').forEach(el => el.textContent = lengthLabel);
-
-    // Update placeholders
-    if (units === 'imperial') {
-        document.getElementById('mWeight').placeholder = 'e.g. 185';
-        document.getElementById('mHeight').placeholder = 'e.g. 72';
-        document.getElementById('mRightWrist').placeholder = 'e.g. 7.25';
-        document.getElementById('mWaist').placeholder = 'e.g. 33';
-        document.getElementById('mLeftBicep').placeholder = 'e.g. 15.5';
-        document.getElementById('mRightBicep').placeholder = 'e.g. 15.75';
-        document.getElementById('mChest').placeholder = 'e.g. 42';
-        document.getElementById('mLeftCalf').placeholder = 'e.g. 15';
-        document.getElementById('mRightCalf').placeholder = 'e.g. 15.25';
-    } else {
-        document.getElementById('mWeight').placeholder = 'e.g. 84';
-        document.getElementById('mHeight').placeholder = 'e.g. 183';
-        document.getElementById('mRightWrist').placeholder = 'e.g. 18.4';
-        document.getElementById('mWaist').placeholder = 'e.g. 84';
-        document.getElementById('mLeftBicep').placeholder = 'e.g. 39';
-        document.getElementById('mRightBicep').placeholder = 'e.g. 40';
-        document.getElementById('mChest').placeholder = 'e.g. 107';
-        document.getElementById('mLeftCalf').placeholder = 'e.g. 38';
-        document.getElementById('mRightCalf').placeholder = 'e.g. 39';
+    for (const type of ['weight', 'length']) {
+        const label = getDisplayUnit(type);
+        document.querySelectorAll(`.${type}-unit-label`).forEach(el => el.textContent = label);
     }
 
     updateHeightDisplay();
@@ -905,6 +884,7 @@ function setUnits(units) {
     }
 }
 window.setUnits = setUnits;
+setUnits(currentUnits);
 
 function openMeasurementModal() {
     const modal = document.getElementById('measurementModal');
@@ -951,7 +931,7 @@ function updateHeightDisplay() {
         return;
     }
     // Convert to inches for display
-    const inches = currentUnits === 'metric' ? cmToIn(val) : val;
+    const inches = convertToStorageUnits(val, 'length');
     if (inches > 0 && inches < 120) {
         displayEl.textContent = '= ' + formatHeightFtIn(inches);
     } else {
@@ -971,35 +951,15 @@ async function saveBodyMeasurements() {
         return;
     }
 
-    // Gather values
-    const fields = {
-        weight:     parseFloat(document.getElementById('mWeight').value) || null,
-        height:     parseFloat(document.getElementById('mHeight').value) || null,
-        rightWrist: parseFloat(document.getElementById('mRightWrist').value) || null,
-        waist:      parseFloat(document.getElementById('mWaist').value) || null,
-        leftBicep:  parseFloat(document.getElementById('mLeftBicep').value) || null,
-        rightBicep: parseFloat(document.getElementById('mRightBicep').value) || null,
-        chest:      parseFloat(document.getElementById('mChest').value) || null,
-        leftCalf:   parseFloat(document.getElementById('mLeftCalf').value) || null,
-        rightCalf:  parseFloat(document.getElementById('mRightCalf').value) || null,
-    };
-
-    // Check at least one field has data
-    const hasAnyData = Object.values(fields).some(v => v !== null && v > 0);
-    if (!hasAnyData) {
+    const storageFields = {};
+    for (const [key, metric] of Object.entries(METRICS)) {
+        const value = Number(measurementInput(key).value);
+        storageFields[key] = Number.isFinite(value) && value > 0
+            ? Math.round(convertToStorageUnits(value, metric.type) * 100) / 100 : null;
+    }
+    if (!Object.values(storageFields).some(value => value > 0)) {
         alert('Please enter at least one measurement.');
         return;
-    }
-
-    // Convert to storage units (lbs / inches)
-    const storageFields = {};
-    for (const [key, val] of Object.entries(fields)) {
-        if (val !== null && val > 0) {
-            const type = METRICS[key].type;
-            storageFields[key] = Math.round(convertToStorageUnits(val, type) * 100) / 100;
-        } else {
-            storageFields[key] = null;
-        }
     }
 
     const docId = Date.now();
@@ -1228,7 +1188,7 @@ function renderChart(metric) {
                             let extra = '';
                             if (metric === 'height') {
                                 // Always show ft/in conversion in tooltip
-                                const inches = currentUnits === 'metric' ? cmToIn(val) : val;
+                                const inches = convertToStorageUnits(val, 'length');
                                 extra = ` (${formatHeightFtIn(inches)})`;
                             }
                             return `${val} ${displayUnit}${extra}`;

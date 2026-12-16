@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
+const { join, posix } = require('node:path');
 const vm = require('node:vm');
 const {
     buildWorkoutPayload, loggedSet, lbsToKg, logTotals, validateWorkoutInput,
@@ -47,7 +47,7 @@ test('explicit single and season CSV exports preserve kg, warmups, and quoted ca
 });
 
 for (const base of ['/', '/workouts/']) {
-    test('logger modules are cached and available on network failure at ' + base, async () => {
+    test('all pages and local modules are cached and available on network failure at ' + base, async () => {
         const read = file => readFileSync(join(__dirname, '..', file), 'utf8');
         const location = new URL('https://example.test' + base + 'service-worker.js');
         const handlers = {}, cached = new Map();
@@ -70,9 +70,14 @@ for (const base of ['/', '/workouts/']) {
         let ready;
         handlers.install({ waitUntil(promise) { ready = promise; } });
         await ready;
-        const files = ['app.html', 'css/workout.css', 'js/workout-app.js'];
-        const imports = read('js/workout-app.js').matchAll(/from '\.\/(.+?)'/g);
-        for (const [, file] of imports) files.push('js/' + file);
+        // Follow local script, stylesheet and module references from every page.
+        const files = new Set(['index.html', 'app.html', 'progression.html', 'training-plan-editor.html', 'data.html', 'body.html']);
+        for (const file of files) {
+            const refs = read(file).matchAll(/(?:from\s+|(?:src|href)=)['"](\.\/|js\/|css\/)([^'"]+?\.(?:css|js))['"]/g);
+            for (const [, prefix, name] of refs) {
+                files.add(posix.join(posix.dirname(file), prefix, name));
+            }
+        }
         for (const file of files) {
             const url = new URL(file, location).href;
             let response;
@@ -87,3 +92,26 @@ for (const base of ['/', '/workouts/']) {
         assert.equal(manifest.icons[0].sizes, png.readUInt32BE(16) + 'x' + png.readUInt32BE(20));
     });
 }
+
+test('season dates reject impossible months and days and preserve saved metadata', () => {
+    const { normalizeActiveSeason } = require('../js/workout-date.js');
+    for (const startDate of ['2026-13-01', '2026-02-29', '2026-04-31', '2026-04-1', null]) {
+        assert.equal(normalizeActiveSeason({ startDate }), null);
+    }
+    assert.deepEqual(normalizeActiveSeason({ startDate: '2024-02-29', name: 'Spring' }),
+        { startDate: '2024-02-29', name: 'Spring', id: 'season-2024-02-29', schemaVersion: 1 });
+});
+
+test('season day advances across spring and fall daylight saving changes', () => {
+    const { calendarDaysBetween } = require('../js/workout-date.js');
+    const tz = process.env.TZ;
+    try {
+        process.env.TZ = 'America/Chicago';
+        for (const [month, day] of [[2, 8], [10, 1]]) {
+            assert.equal(calendarDaysBetween(new Date(2026, month, day), new Date(2026, month, day + 1)), 1);
+        }
+    } finally {
+        if (tz === undefined) delete process.env.TZ;
+        else process.env.TZ = tz;
+    }
+});

@@ -93,7 +93,7 @@ function editorHarness(editor, remote = original, options = {}) {
         compareLogIds: (a, b) => String(a) === String(b),
         validateAndCleanWorkout: exercises => ({ cleanedExercises: exercises, hasZeroReps: false }),
         editingLogData: edited, isSaving: false,
-        workoutLogs: [clone(edited)], recordHistoryLogs: [clone(edited)],
+        ...require('../js/workout-history.js'), recordHistoryLogs: [clone(edited)],
         activeSeason: { startDate: '2026-09-01' },
         currentLogs: [clone(edited)], selectedLogIds: new Set(), activeLogId: edited.id,
         db: {}, runTransaction: firebase.runTransaction, getWorkoutDocRef: docPath,
@@ -112,9 +112,8 @@ function editorHarness(editor, remote = original, options = {}) {
     if (editor === 'main') {
         const html = source('js/workout-app.js');
         vm.runInContext([
-            section(html, 'async function withFirebaseErrorHandling(', 'async function loadFromFirebase('),
+            section(html, 'async function withFirebaseErrorHandling(', 'async function loadRecordHistoryFromFirebase('),
             section(html, 'async function saveToFirebase(', 'async function saveWorkoutLog('),
-            section(html, 'function upsertRecordHistoryLog(', 'function removeRecordHistoryLog('),
             section(html, 'async function saveEditedWorkout(', 'function closeEditModal(')
         ].join('\n'), context);
     } else {
@@ -122,7 +121,7 @@ function editorHarness(editor, remote = original, options = {}) {
         vm.runInContext([
             section(html, '        window.updateWorkoutDate =', "        document.getElementById('jsonEditor').addEventListener('input'"),
             section(html, '        window.saveCurrentLog =', 'function showSaveModal('),
-            section(html, '        class WorkoutEditorConflictError', '        let pendingAction = null;')
+            section(html, '        const workoutStore =', '        let pendingAction = null;')
         ].join('\n'), context);
     }
     return { ...firebase, context, notifications, successCallbacks, elements, inputValue, async save() {
@@ -149,7 +148,7 @@ for (const editor of ['main', 'data']) {
         assert.deepEqual(saved.exercises, original.exercises);
         assert.equal(saved.seasonId, original.seasonId);
         assert.equal(saved.workoutDay, original.workoutDay);
-        const local = editor === 'main' ? harness.context.workoutLogs : harness.context.currentLogs;
+        const local = editor === 'main' ? harness.context.recordHistoryLogs : harness.context.currentLogs;
         assert.deepEqual(clone(local[0]), saved);
     });
 
@@ -212,7 +211,7 @@ for (const editor of ['main', 'data']) {
             assert.equal(harness.calls.writes.length, 0);
             const expectedRemote = options.retryRemote || remote;
             assert.deepEqual(harness.store.get(docPath(original.id)), expectedRemote || undefined);
-            const local = editor === 'main' ? harness.context.workoutLogs : harness.context.currentLogs;
+            const local = editor === 'main' ? harness.context.recordHistoryLogs : harness.context.currentLogs;
             assert.deepEqual(clone(local[0]), options.loaded || original);
             assert.ok(harness.notifications.some(item => item === 'error' || item.type === 'error'));
             if (editor === 'main') {
@@ -277,7 +276,7 @@ for (const action of ['discard', 'open another workout', 'change working reps', 
         const saved = h.store.get(docPath(original.id));
         assert.equal(saved.exercises[0].sets[0].reps, 8);
         assert.equal(WorkoutDate.toInputValue(saved.date), h.inputValue);
-        assert.deepEqual(clone(h.context.workoutLogs[0]), saved);
+        assert.deepEqual(clone(h.context.recordHistoryLogs[0]), saved);
         assert.ok(!h.notifications.some(item => item.title === 'ERROR'));
         assert.equal(h.successCallbacks.length, 0);
         if (action === 'discard') assert.equal(h.context.editingLogData, null);
@@ -361,11 +360,11 @@ function setDeletionHarness(loaded, remote = loaded, options = {}) {
     c.isDeletingSet = false;
     c.selectedSetForDeletion = { workoutId: loaded.id, exerciseIndex: 0, setIndex: 0,
         isEmptyWorkout: loaded.exercises.length === 0 };
-    c.findSeasonLog = () => c.workoutLogs[0];
+    c.findSeasonLog = () => c.recordHistoryLogs[0];
     c.renderDeleteSetList = () => {};
     const html = source('js/workout-app.js');
     vm.runInContext([
-        section(html, 'function removeRecordHistoryLog(', 'function updateSyncStatus('),
+        section(html, 'async function deleteFromFirebase(', 'function updateSyncStatus('),
         section(html, 'async function executeDeleteSet(', 'function viewLogDetail(')
     ].join('\n'), c);
     return h;
@@ -383,7 +382,6 @@ for (const legacy of [false, true]) {
         const h = setDeletionHarness(loaded, newer);
         await h.context.executeDeleteSet(0);
         assert.deepEqual(h.store.get(docPath(loaded.id)), newer);
-        assert.deepEqual(clone(h.context.workoutLogs), [loaded]);
         assert.deepEqual(clone(h.context.recordHistoryLogs), [loaded]);
         assert.ok(h.context.selectedSetForDeletion);
         assert.equal(h.calls.commits, 0);
@@ -392,7 +390,6 @@ for (const legacy of [false, true]) {
         const h = setDeletionHarness(loaded);
         await h.context.executeDeleteSet(0);
         assert.equal(h.store.size, 0);
-        assert.equal(h.context.workoutLogs.length, 0);
         assert.equal(h.context.recordHistoryLogs.length, 0);
         assert.equal(h.context.selectedSetForDeletion, null);
     });
@@ -402,7 +399,6 @@ for (const legacy of [false, true]) {
         const h = setDeletionHarness(twoSets, null);
         await h.context.executeDeleteSet(0);
         assert.equal(h.store.size, 0);
-        assert.deepEqual(clone(h.context.workoutLogs), [twoSets]);
         assert.deepEqual(clone(h.context.recordHistoryLogs), [twoSets]);
         assert.ok(h.context.selectedSetForDeletion);
         assert.equal(h.calls.commits, 0);
@@ -415,7 +411,7 @@ for (const legacy of [false, true]) {
         const saved = h.store.get(docPath(loaded.id));
         assert.deepEqual(saved.exercises[0].sets, [twoSets.exercises[0].sets[1]]);
         assert.equal(saved.revision, (loaded.revision || 0) + 1);
-        assert.deepEqual(clone(h.context.workoutLogs[0]), saved);
+        assert.deepEqual(clone(h.context.recordHistoryLogs[0]), saved);
     });
 }
 
@@ -429,3 +425,26 @@ test('set deletion: a concurrent change on transaction retry prevents whole-work
     assert.equal(h.calls.commits, 0);
     assert.equal(h.calls.writes.length, 0);
 });
+
+for (const collision of [false, true]) {
+    test('data: changing document ID ' + (collision ? 'preserves an occupied destination' : 'moves a log atomically'), async () => {
+        const h = editorHarness('data');
+        const next = { ...clone(original), id: 'renamed', revision: 1000 };
+        if (collision) h.store.set(docPath(next.id), clone(next));
+        h.elements.get('jsonEditor').value = JSON.stringify(next);
+        await h.save();
+        assert.deepEqual(h.calls.reads, [docPath(original.id), docPath(next.id)]);
+        if (collision) {
+            assert.equal(h.calls.commits, 0);
+            assert.deepEqual(h.store.get(docPath(original.id)), original);
+            assert.deepEqual(h.store.get(docPath(next.id)), next);
+            assert.ok(h.notifications.some(item => item.type === 'error' && /already exists/.test(item.message)));
+        } else {
+            assert.equal(h.calls.commits, 1);
+            assert.equal(h.store.has(docPath(original.id)), false);
+            assert.equal(h.store.get(docPath(next.id)).revision, original.revision + 1);
+            assert.equal(h.context.currentLogs[0].id, next.id);
+            assert.equal(h.context.activeLogId, next.id);
+        }
+    });
+}

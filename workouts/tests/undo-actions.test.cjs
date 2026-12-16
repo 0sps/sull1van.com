@@ -10,7 +10,10 @@ function harness(options = {}) {
     const timers = new Map(), saves = [], deletes = [], messages = [], elements = new Map();
     let timerId = 0;
     const logs = ['A', 'B'].map(id => ({ id, date: '2026-10-06T12:00:00Z', revision: 4, exercises: [{ sets: [{ reps: 8 }] }] }));
+    const store = new Map(logs.map(log => [log.id, clone(log)]));
     const context = vm.createContext({
+        commitWorkout: require('../js/workout-storage.js').commitWorkout,
+        db: {},
         window: {}, console: { error() {} }, activeLogId: 'A', currentLogs: clone(logs), selectedLogIds: new Set(['A']),
         document: { getElementById(id) {
             if (!elements.has(id)) elements.set(id, { style: {}, textContent: '', value: '', offsetWidth: 100 });
@@ -26,18 +29,33 @@ function harness(options = {}) {
             if (options.pause) await options.pause;
             context.showToast(options.saveFailure ? 'Save failed' : 'Log saved successfully', options.saveFailure ? 'error' : undefined);
         },
-        deleteDoc: async id => {
-            deletes.push(id);
+        runTransaction: async (db, fn) => {
+            let deleted;
+            await fn({
+                get: async id => ({ exists: () => store.has(id), data: () => clone(store.get(id)) }),
+                delete: id => { deleted = id; }
+            });
             if (options.pause) await options.pause;
             if (options.deleteFailure) throw new Error('Firebase deletion failed');
+            if (deleted) {
+                deletes.push(deleted);
+                store.delete(deleted);
+            }
         }
     });
-    const start = source.indexOf('        let pendingAction = null;');
-    const end = source.indexOf('        window.deleteCurrentLog =', start);
-    assert.ok(start >= 0 && end > start);
-    vm.runInContext(source.slice(start, end), context);
+    const start = source.indexOf('        const workoutStore =');
+    const save = source.indexOf('        async function executeSave', start);
+    const undo = source.indexOf('        let pendingAction = null;', save);
+    const end = source.indexOf('        window.deleteCurrentLog =', undo);
+    assert.ok(start >= 0 && save > start && undo > save && end > undo);
+    vm.runInContext(source.slice(start, save) + source.slice(undo, end), context);
     function trigger(type, id) {
         context.activeLogId = id;
+        const opened = logs.find(log => log.id === id);
+        context.document.getElementById('jsonEditor').dataset = {
+            originalRevision: Number.isInteger(opened.revision) ? String(opened.revision) : '',
+            originalUpdatedAt: opened.updatedAt || ''
+        };
         context.window._pendingSaveData = clone(logs.find(log => log.id === id));
         context.window._pendingOriginalId = id;
         context.window._pendingBaseVersion = { revision: 4, updatedAt: 'original-version' };
@@ -48,7 +66,7 @@ function harness(options = {}) {
         timers.delete(id);
         await callback();
     }
-    return { context, elements, saves, deletes, messages, timers, trigger, tick, logs };
+    return { context, elements, saves, deletes, messages, timers, trigger, tick, logs, store };
 }
 
 for (const [first, second] of [['save', 'save'], ['delete', 'delete'], ['save', 'delete'], ['delete', 'save']]) {
@@ -155,4 +173,53 @@ test('a failed queued save never reports success and releases the next action', 
     h.trigger('delete', 'B');
     await h.tick();
     assert.deepEqual(h.deletes, ['B']);
+});
+
+for (const legacy of [false, true]) {
+    test('delayed delete preserves concurrent ' + (legacy ? 'legacy timestamp' : 'revision') + ' changes', async () => {
+        const h = harness();
+        const log = h.logs[0];
+        if (legacy) {
+            delete log.revision;
+            log.updatedAt = '2026-10-07T00:00:00.000Z';
+            h.context.currentLogs[0] = clone(log);
+            h.store.set(log.id, clone(log));
+        }
+        h.trigger('delete', 'A');
+        const changed = { ...clone(log), workoutName: 'Renamed' };
+        if (legacy) changed.updatedAt = '2026-10-07T00:02:00.000Z';
+        else changed.revision++;
+        h.store.set(log.id, changed);
+        h.context.activeLogId = 'B';
+        h.elements.get('jsonEditor').value = 'draft for B';
+        await h.tick();
+        assert.deepEqual(h.deletes, []);
+        assert.deepEqual(h.store.get('A'), changed);
+        assert.deepEqual(clone(h.context.currentLogs.find(log => log.id === 'A')), changed);
+        assert.equal(h.elements.get('jsonEditor').value, 'draft for B');
+        assert.ok(h.messages.some(item => item.type === 'error' && /changed/.test(item.message)));
+    });
+}
+
+test('a list refresh before deletion cannot replace the version opened in the editor', async () => {
+    const h = harness();
+    const changed = { ...h.logs[0], revision: 5 };
+    h.store.set('A', changed);
+    h.context.currentLogs[0] = clone(changed);
+    h.trigger('delete', 'A');
+    await h.tick();
+    assert.deepEqual(h.deletes, []);
+    assert.deepEqual(h.store.get('A'), changed);
+    assert.equal(h.context.currentLogs.find(log => log.id === 'A').revision, 5);
+});
+
+test('missing record during delayed delete stays absent from the list and selection', async () => {
+    const h = harness();
+    h.trigger('delete', 'A');
+    h.store.delete('A');
+    await h.tick();
+    assert.deepEqual(h.deletes, []);
+    assert.equal(h.context.currentLogs.some(log => log.id === 'A'), false);
+    assert.equal(h.context.selectedLogIds.has('A'), false);
+    assert.ok(h.messages.some(item => item.type === 'error' && /no longer exists/.test(item.message)));
 });
