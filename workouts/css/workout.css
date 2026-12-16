@@ -14,247 +14,16 @@
     --gradient-fire: linear-gradient(135deg, #ff3d00 0%, #ff6d3d 50%, #ffbb00 100%);
 }
 
-body {
-    font-family: 'Space Mono', monospace;
-    font-size: 17px;
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    min-height: 100vh;
-}
-
-.bg-pattern {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: radial-gradient(ellipse at 20% 20%, rgba(255, 61, 0, 0.08) 0%, transparent 50%), radial-gradient(ellipse at 80% 80%, rgba(255, 109, 61, 0.05) 0%, transparent 50%);
-    pointer-events: none;
-    z-index: 0;
-}
-
-.container {
-    max-width: 1400px;
-    margin: 0 auto;
-    padding: 20px;
-    position: relative;
-    z-index: 1;
-}
-
-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 20px 0 40px;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 40px;
-    flex-wrap: wrap;
-    gap: 16px;
-}
-
-.logo {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-}
-
-.header-right {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.user-info {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 0.875rem;
-    color: var(--text-muted);
-}
-
-.sync-status {
-    font-size: 0.82rem;
-    padding: 6px 12px;
-    border-radius: 2px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.sync-status.synced {
-    background: rgba(0, 255, 136, 0.1);
-    color: var(--success);
-    border: 1px solid rgba(0, 255, 136, 0.3);
-}
-
-.sync-status.syncing {
-    background: rgba(255, 187, 0, 0.1);
-    color: var(--warning);
-    border: 1px solid rgba(255, 187, 0, 0.3);
-}
-
-.sync-status.error {
-    background: rgba(255, 61, 90, 0.1);
-    color: #ff3d5a;
-    border: 1px solid rgba(255, 61, 90, 0.3);
-}
-
-.current-date {
-    text-align: right;
-}
-
-.current-date .day-name {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.8rem;
-    color: var(--accent-primary);
-    letter-spacing: 2px;
-}
-
-.current-date .date-full {
-    font-size: 0.875rem;
-    color: var(--text-muted);
-}
-
-.nav-tabs {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 30px;
-    flex-wrap: wrap;
-}
-
-.nav-tab {
-    padding: 12px 24px;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    color: var(--text-secondary);
-    font-family: 'Space Mono', monospace;
-    font-size: 0.8rem;
-    cursor: pointer;
-    transition: all 0.3s ease;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-}
-
-.nav-tab.active {
-    background: var(--accent-primary);
-    border-color: var(--accent-primary);
-    color: var(--text-primary);
-    box-shadow: 0 0 20px var(--accent-glow);
-}
-
-.main-layout {
-    display: grid;
-    grid-template-columns: 1fr 400px;
-    gap: 30px;
-}
-
-@media (max-width: 1024px) {
-    .main-layout {
-        grid-template-columns: 1fr;
-    }
-}
+body { min-height: 100vh; }
+.container { max-width: 1560px; }
 
 .section-card {
     background: var(--bg-secondary);
     border: 1px solid var(--border);
-    padding: 24px;
-    margin-bottom: 24px;
-}
-
-.section-title {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.4rem;
-    letter-spacing: 2px;
-    color: var(--text-primary);
+    padding: clamp(14px, 2vw, 24px);
     margin-bottom: 20px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
 }
 
-.section-title::before {
-    content: '';
-    width: 4px;
-    height: 20px;
-    background: var(--accent-primary);
-}
-
-.workout-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 24px;
-    flex-wrap: wrap;
-    gap: 12px;
-}
-
-.workout-day-badge {
-    background: var(--gradient-fire);
-    padding: 8px 16px;
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.2rem;
-    letter-spacing: 2px;
-}
-
-.workout-name {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 2rem;
-    letter-spacing: 1px;
-    margin-top: 8px;
-}
-
-.workout-title-link {
-    text-decoration: none;
-    color: inherit;
-    transition: all 0.3s ease;
-    cursor: pointer;
-    display: block;
-}
-
-.workout-title-link:hover .workout-day-badge {
-    box-shadow: 0 0 20px var(--accent-glow);
-}
-
-.workout-title-link:hover .workout-name {
-    color: var(--accent-primary);
-}
-
-.workout-meta {
-    font-size: 0.875rem;
-    color: var(--text-muted);
-    margin-top: 4px;
-}
-
-.exercise-item {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
-    padding: 20px;
-    margin-bottom: 16px;
-    transition: all 0.3s ease;
-    position: relative;
-}
-
-.exercise-item:hover {
-    border-color: var(--accent-primary);
-}
-
-.exercise-item.completed {
-    border-color: var(--success);
-    background: rgba(0, 255, 136, 0.05);
-}
-
-.exercise-item.exercise-done {
-    background: rgba(20, 20, 23, 0.78);
-    border-color: #3b3b40;
-}
-
-.exercise-item.exercise-done .exercise-header,
-.exercise-item.exercise-done .sets-grid,
-.exercise-item.exercise-done .exercise-volume,
-.exercise-item.exercise-done .button-row {
-    opacity: 0.5;
-}
 
 .exercise-item.exercise-pr {
     border-color: transparent;
@@ -297,55 +66,6 @@ header {
     }
 }
 
-.exercise-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 12px;
-    gap: 10px;
-}
-
-.exercise-name {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.3rem;
-    letter-spacing: 1px;
-}
-
-.exercise-muscles {
-    font-size: 0.82rem;
-    color: var(--text-muted);
-    margin-bottom: 16px;
-}
-
-.sets-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.exercise-volume {
-    margin-top: 12px;
-    margin-bottom: 10px;
-    font-size: 0.82rem;
-    color: var(--accent-secondary);
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    border-top: 1px solid var(--border);
-    padding-top: 10px;
-}
-
-#exerciseList {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 20px;
-}
-
-.set-input-group {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    position: relative;
-}
 
 .set-label {
     font-size: 0.89rem;
@@ -357,119 +77,6 @@ header {
     gap: 6px;
 }
 
-.warmup-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 4px;
-    border: 2px solid var(--warning);
-    background: transparent;
-    color: var(--text-muted);
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1rem;
-    cursor: pointer;
-    opacity: 0.4;
-}
-
-.warmup-btn.active {
-    background: rgba(255, 187, 0, 0.2);
-    color: var(--warning);
-    opacity: 1;
-    box-shadow: 0 0 12px rgba(255, 187, 0, 0.5), 0 0 24px rgba(255, 187, 0, 0.3);
-    text-shadow: 0 0 8px rgba(255, 187, 0, 0.8);
-}
-
-.warmup-btn:hover {
-    opacity: 0.8;
-}
-
-.set-inputs {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    position: relative;
-}
-
-.set-input {
-    padding: 17px 12px;
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid rgba(255, 255, 255, 0.9);
-    color: var(--text-primary);
-    font-family: Arial, sans-serif;
-    font-size: 2rem;
-    font-weight: bold;
-    font-style: italic;
-    text-align: center;
-}
-
-.set-input[data-type="reps"] {
-    width: 40%;
-}
-
-.set-input[data-type="weight"] {
-    width: 60%;
-}
-
-.set-input:focus {
-    outline: none;
-    border-bottom-color: var(--accent-primary);
-}
-
-/* Hide number input spinner buttons */
-.set-input::-webkit-outer-spin-button,
-.set-input::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-}
-
-.set-input[type=number] {
-    -moz-appearance: textfield;
-    appearance: textfield;
-}
-
-.set-input::placeholder {
-    color: rgba(176, 176, 181, 0.4);
-    /* Fainter for ghost values */
-    font-family: Arial, sans-serif;
-    font-size: 2rem;
-    font-weight: bold;
-    font-style: italic;
-}
-
-.set-input.progression-target-input::placeholder {
-    color: rgba(176, 255, 238, 0.56);
-    opacity: 1;
-    text-shadow: 0 0 8px rgba(78, 255, 214, 0.22), 0 0 16px rgba(0, 210, 180, 0.12);
-}
-
-.input-separator {
-    color: rgba(255, 255, 255, 0.5);
-    font-size: 2rem;
-    font-weight: 300;
-    user-select: none;
-}
-
-.input-error {
-    position: absolute;
-    bottom: -20px;
-    left: 0;
-    font-size: 0.7rem;
-    color: var(--accent-primary);
-    animation: fadeIn 0.3s;
-    white-space: nowrap;
-}
-
-@keyframes fadeIn {
-    from {
-        opacity: 0;
-        transform: translateY(-5px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
 
 .btn {
     padding: 12px 24px;
@@ -610,56 +217,6 @@ header {
     color: #ff3d5a;
 }
 
-.button-row {
-    display: flex;
-    flex-direction: row;
-    gap: 8px;
-    margin-top: 40px;
-    align-items: center;
-}
-
-.btn-add-set-style {
-    background: rgba(0, 255, 136, 0.1);
-    border-color: var(--success);
-    color: var(--success);
-    padding: 30px 0 !important;
-    width: 100%;
-    max-width: 200px;
-}
-
-.btn-remove-set-style {
-    background: rgba(255, 61, 90, 0.1);
-    border-color: #ff3d5a;
-    color: #ff3d5a;
-    padding: 30px 0 !important;
-    width: 100%;
-    max-width: 200px;
-}
-
-.btn-exercise-done {
-    width: 100%;
-    margin-top: 8px;
-    padding: 16px 24px;
-    background: rgba(0, 255, 136, 0.12);
-    border: 1px solid var(--success);
-    color: var(--success);
-}
-
-.btn-exercise-done:hover {
-    background: rgba(0, 255, 136, 0.2);
-    box-shadow: 0 0 20px rgba(0, 255, 136, 0.16);
-}
-
-.btn-exercise-done.is-edit {
-    background: rgba(255, 187, 0, 0.1);
-    border-color: var(--warning);
-    color: var(--warning);
-}
-
-.btn-exercise-done.is-edit:hover {
-    background: rgba(255, 187, 0, 0.18);
-    box-shadow: 0 0 20px rgba(255, 187, 0, 0.14);
-}
 
 .btn-secondary:hover {
     border-color: var(--accent-primary);
@@ -967,20 +524,6 @@ header {
 }
 
 /* Component Specific */
-.exercise-info-col {
-    flex: 1;
-    min-width: 0;
-}
-
-.exercise-meta-col {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    align-items: center;
-    min-width: 100px;
-    flex-shrink: 0;
-    margin-left: auto;
-}
 
 .sticky-bottom-actions {
     position: sticky;
@@ -1064,60 +607,6 @@ header {
     gap: 12px;
 }
 
-.btn-logout {
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--text-muted);
-    padding: 6px 12px;
-    font-size: 0.82rem;
-}
-
-.btn-logout:hover {
-    border-color: #ff3d5a;
-    color: #ff3d5a;
-}
-
-.log-sidebar {
-    position: sticky;
-    top: 20px;
-}
-
-.log-entry {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
-    padding: 16px;
-    margin-bottom: 12px;
-    transition: all 0.3s ease;
-}
-
-.log-entry:hover {
-    border-color: var(--accent-primary);
-}
-
-.log-date {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.1rem;
-    letter-spacing: 1px;
-    color: var(--accent-secondary);
-}
-
-.log-workout-name {
-    font-size: 0.85rem;
-    color: var(--text-primary);
-    margin: 4px 0;
-}
-
-.log-stats {
-    font-size: 0.82rem;
-    color: var(--text-muted);
-}
-
-.log-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 12px;
-    flex-wrap: wrap;
-}
 
 .exercise-library {
     display: none;
@@ -1170,7 +659,7 @@ header {
 
 .library-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     gap: 16px;
 }
 
@@ -1289,23 +778,6 @@ header {
 }
 
 @media (max-width: 768px) {
-    /* Make set inputs more compact on mobile */
-    .set-input {
-        font-size: 1.8rem;
-        padding: 12px 8px;
-    }
-
-    .set-input::placeholder {
-        font-size: 1.8rem;
-    }
-
-    .input-separator {
-        font-size: 1.5rem;
-    }
-
-    .set-inputs {
-        gap: 8px;
-    }
 
     .set-table th:nth-child(6),
     .set-table td:nth-child(6) {
@@ -1429,36 +901,8 @@ header {
 }
 
 /* Stats Dashboard Collapsible Styles */
-.stats-dashboard-wrapper {
-    max-height: 0;
-    overflow: hidden;
-    opacity: 0;
-    transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-    margin-bottom: 0;
-    pointer-events: none;
-}
-
-.stats-dashboard-wrapper.expanded {
-    max-height: 600px;
-    opacity: 1;
-    margin-bottom: 20px;
-    pointer-events: all;
-}
-
-.nav-tab.stats-active {
-    background: var(--bg-tertiary);
-    border-color: var(--accent-primary);
-    color: var(--text-primary);
-    box-shadow: 0 0 15px var(--accent-glow);
-}
-
-.toggle-icon-dash {
-    transition: transform 0.3s ease;
-}
-
-.stats-active .toggle-icon-dash {
-    transform: rotate(180deg);
-}
+.stats-dashboard-wrapper:not(.expanded) { display: none; }
+.stats-dashboard-wrapper.expanded { margin-bottom: 18px; }
 
 .extra-credit {
     margin-top: 24px;
@@ -1887,24 +1331,6 @@ header {
     background: #ff9dbf;
 }
 
-.btn-history {
-    padding: 4px 10px;
-    font-size: 0.77rem;
-    background: rgba(255, 187, 0, 0.1);
-    border: 1px solid var(--warning);
-    color: var(--warning);
-    font-family: 'Space Mono', monospace;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    width: 100%;
-}
-
-.btn-history:hover {
-    background: rgba(255, 187, 0, 0.2);
-    box-shadow: 0 0 10px rgba(255, 187, 0, 0.3);
-}
 
 .history-set {
     display: flex;
@@ -1968,46 +1394,6 @@ header {
     transform: rotate(180deg);
 }
 
-.export-banner {
-    background: linear-gradient(135deg, rgba(0, 255, 136, 0.1) 0%, rgba(0, 204, 106, 0.05) 100%);
-    border: 1px solid rgba(0, 255, 136, 0.3);
-    padding: 16px 20px;
-    margin-top: 40px;
-    margin-bottom: 20px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-}
-
-.export-banner-text {
-    font-size: 0.85rem;
-    color: var(--success);
-}
-
-.utility-banner {
-    background: linear-gradient(135deg, rgba(255, 61, 0, 0.14) 0%, rgba(255, 109, 61, 0.07) 100%);
-    border: 1px solid rgba(255, 61, 0, 0.35);
-    padding: 16px 20px;
-    margin-top: 40px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-}
-
-.utility-banner + .export-banner {
-    margin-top: 14px;
-}
-
-.utility-banner-text {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.2rem;
-    letter-spacing: 2px;
-    color: var(--accent-secondary);
-}
 
 .force-sync-options {
     display: grid;

@@ -16,9 +16,13 @@
     <link rel="stylesheet" href="css/workout.css">
     <link rel="stylesheet" href="css/coach.css">
     <link rel="stylesheet" href="css/coach-modal.css">
+    <link rel="stylesheet" href="css/shell.css">
+    <script defer src="js/navigation.js"></script>
+    <link rel="stylesheet" href="css/session.css">
+    <link rel="stylesheet" href="css/offline.css">
 </head>
 
-<body data-workouts-page="app">
+<body class="log-shell" data-workouts-page="app">
     <div class="loading-overlay" id="loadingOverlay">
         <div class="loading-spinner"></div>
         <p class="loading-text">Loading your workouts...</p>
@@ -40,32 +44,21 @@
                     <span id="syncIcon">✓</span>
                     <span id="syncText">Synced</span>
                 </div>
-                <button class="btn btn-logout" onclick="logout()">LOGOUT</button>
+                <button class="btn btn-secondary btn-logout" onclick="logout()">Log out</button>
             </div>
             <div class="current-date">
                 <div class="day-name" id="currentDayName"></div>
                 <div class="date-full" id="currentDateFull"></div>
             </div>
         </header>
-        <nav class="nav-tabs">
-            <button class="nav-tab active" data-tab="workout">Today's Workout</button>
-            <button class="nav-tab" data-tab="plan">Full Plan</button>
-            <button class="nav-tab" data-tab="library">Exercise Library</button>
-            <button class="nav-tab" data-tab="history">Workout History</button>
-            <button class="nav-tab" onclick="openManualLogModal()">MANUAL LOG</button>
-            <button class="nav-tab" id="seasonSettingsBtn" onclick="openSeasonModal()">SEASON</button>
-            <button class="nav-tab flex-between flex-wrap-gap" id="statsDashboardBtn" onclick="toggleStatsDashboard()" aria-expanded="false" aria-controls="statsDashboardWrapper">
-                Momentum
-                <svg class="toggle-icon-dash" width="14" height="14" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
-                    style="margin-left: 8px; opacity: 0.8;">
-                    <polyline points="6 9 12 15 18 9"></polyline>
-                </svg>
-            </button>
-            <a href="body.html" class="nav-tab" data-admin-only hidden>BODY</a>
-            <a href="progression.html" class="nav-tab" data-admin-only hidden>PROGRESSION</a>
-        </nav>
+        <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
 
+        <div id="offlineStatus" hidden></div>
+        <div class="quick-tools">
+            <button onclick="openManualLogModal()">+ Manual log</button>
+            <button id="seasonSettingsBtn" onclick="openSeasonModal()">Season</button>
+            <button id="statsDashboardBtn" onclick="toggleStatsDashboard()" aria-expanded="false" aria-controls="statsDashboardWrapper">Momentum ▾</button>
+        </div>
         <div id="statsDashboardWrapper" class="stats-dashboard-wrapper">
             <div class="momentum-shell">
                 <div class="momentum-header">
@@ -110,6 +103,28 @@
                             </div>
                             <button class="btn btn-secondary btn-small" onclick="switchWorkout()">Switch Day</button>
                         </div>
+                        <section id="sessionHead" hidden>
+                            <div class="session-clock">
+                                <time id="elapsed" hidden></time>
+                                <button id="pauseClock" hidden>Pause</button>
+                                <button id="sessionMode">Start workout</button>
+                            </div>
+                            <div class="session-meter">
+                                <label id="progressText" for="sessionProgress"></label>
+                                <progress id="sessionProgress"></progress>
+                            </div>
+                            <details id="orderPanel">
+                                <summary>Exercises &amp; rest</summary>
+                                <div id="liftList"></div>
+                                <label>Rest after each set
+                                    <select id="restLength">
+                                        <option value="0">Off</option><option value="30">30s</option><option value="60">1 min</option>
+                                        <option value="90" selected>1 min 30s</option><option value="120">2 min</option>
+                                        <option value="180">3 min</option><option value="300">5 min</option>
+                                    </select>
+                                </label>
+                            </details>
+                        </section>
                         <div id="exerciseList"></div>
                         <details id="extraCredit" class="extra-credit" hidden>
                             <summary id="extraCreditSummary">Extra credit<span class="extra-credit-optional">Optional</span></summary>
@@ -123,6 +138,25 @@
                                 </details>
                             </div>
                         </details>
+                        <details id="sessionDetails">
+                            <summary>Notes &amp; effort</summary>
+                            <label>Workout notes<textarea id="sessionNotes" rows="3" maxlength="2000" placeholder="How did it go?"></textarea></label>
+                            <label>Effort
+                                <select id="sessionEffort"><option value="">Optional</option><option value="1">1 / 10</option><option value="2">2 / 10</option><option value="3">3 / 10</option><option value="4">4 / 10</option><option value="5">5 / 10</option><option value="6">6 / 10</option><option value="7">7 / 10</option><option value="8">8 / 10</option><option value="9">9 / 10</option><option value="10">10 / 10</option></select>
+                            </label>
+                        </details>
+                        <div id="sessionBar" hidden>
+                            <div id="restPanel" hidden>
+                                <span>Rest <time id="remaining"></time></span>
+                                <button data-rest="-15">−15s</button><button data-rest="skip">Skip</button><button data-rest="15">+15s</button>
+                            </div>
+                            <div class="bar-row">
+                                <button id="repeatSet">Repeat last</button>
+                                <button id="sessionAction"></button>
+                                <button id="undoSet" aria-label="Undo last completed set">Undo</button>
+                            </div>
+                            <div id="upNext"></div>
+                        </div>
                         <div class="complete-workout-section">
                             <button class="btn btn-primary" id="completeWorkoutBtn" onclick="completeWorkout()">COMPLETE
                                 WORKOUT</button>
@@ -133,8 +167,7 @@
                     <div class="section-card">
                         <div class="flex-between m-b-16">
                             <h3 class="section-title" style="margin-bottom: 0;">Recent Logs</h3>
-                            <button class="btn btn-secondary btn-small btn-delete" onclick="openDeleteSetModal()">Delete
-                                Sets</button>
+                            <a class="btn btn-secondary btn-small" href="#history">View all</a>
                         </div>
                         <div id="recentLogs"></div>
                     </div>
@@ -143,17 +176,20 @@
         </div>
         <div id="planTab" class="tab-content plan-view">
             <div class="section-card">
-                <h3 class="section-title">Sean Sullivan's Training Plan</h3>
-                <p class="text-muted-sm">Push/Pull/Legs × 2 per
-                    week • 72 sets total • Goal: Gain 15lbs muscle</p>
+                <div class="flex-between m-b-16">
+                    <h3 class="section-title" id="planTitle">Training plan</h3>
+                    <a class="btn btn-secondary btn-small" href="training-plan-editor.html">Edit plan</a>
+                </div>
+                <p class="text-muted-sm m-b-20" id="planSummary"></p>
                 <div id="planDays"></div>
             </div>
         </div>
         <div id="libraryTab" class="tab-content exercise-library">
             <div class="section-card">
                 <h3 class="section-title">Exercise Library</h3>
-                <input type="text" class="library-search" placeholder="Search exercises..." id="librarySearch">
+                <input type="text" class="library-search" aria-label="Search exercises or muscles" placeholder="Search exercises or muscles" id="librarySearch">
                 <div class="muscle-filter" id="muscleFilter"></div>
+                <p class="text-muted-sm m-b-16" id="libraryResults" role="status"></p>
                 <div class="library-grid" id="libraryGrid"></div>
             </div>
         </div>
@@ -164,21 +200,22 @@
                 <div id="fullHistory"></div>
             </div>
         </div>
-        <div class="utility-banner">
-            <span class="utility-banner-text">WORKOUT UTILITIES</span>
-            <div class="flex-wrap-gap">
-                <a class="btn btn-utility btn-small" href="training-plan-editor.html">CHANGE TRAINING PLAN</a>
-                <button class="btn btn-utility btn-small" onclick="openForceSyncModal()">FORCE MANUAL SYNC
-                    OPTIONS</button>
-                <button class="btn btn-secondary btn-small btn-delete" onclick="openDeleteSetModal()">DELETE
-                    SETS</button>
-            </div>
-        </div>
-        <div class="export-banner">
-            <span class="export-banner-text">📤 Export current season for analytics</span>
-            <div class="flex-wrap-gap">
-                <button class="btn btn-export btn-small" onclick="exportToCSV()">EXPORT SEASON TO CSV</button>
-            </div>
+        <footer class="session-tools">
+            <a class="btn btn-secondary btn-small" href="training-plan-editor.html">Edit training plan</a>
+            <button class="btn btn-secondary btn-small" onclick="openForceSyncModal()">Sync options</button>
+            <button class="btn btn-secondary btn-small" id="exportBackupBtn">Export backup</button>
+            <button class="btn btn-secondary btn-small" onclick="exportToCSV()">Season CSV</button>
+            <button class="btn btn-secondary btn-small btn-delete" onclick="openDeleteSetModal()">Delete sets</button>
+        </footer>
+    </div>
+    <div class="modal-overlay" id="swapModal" aria-labelledby="swapTitle">
+        <div class="modal">
+            <h2 class="section-title" id="swapTitle"></h2>
+            <input id="swapSearch" class="library-search" type="search" placeholder="Search exercises" aria-label="Search replacements">
+            <select id="swapEquipment" aria-label="Available equipment"></select>
+            <label class="swap-permanent"><input type="checkbox" id="swapPermanent"> Also update my training plan</label>
+            <div id="swapList"></div>
+            <button class="btn btn-secondary" onclick="closeModal('swapModal')">Cancel</button>
         </div>
     </div>
     <div class="modal-overlay" id="switchModal">
@@ -328,9 +365,10 @@
 
     <div class="modal-overlay" id="prRecapModal">
         <div class="modal">
-            <div class="pr-recap-kicker">Workout saved · Season progress</div>
-            <h3 class="pr-recap-title">PR RECAP</h3>
+            <div class="pr-recap-kicker" id="recapSaved">Workout saved</div>
+            <h3 class="pr-recap-title" tabindex="-1" data-modal-initial-focus>Workout complete</h3>
             <p class="pr-recap-subtitle" id="prRecapSubtitle"></p>
+            <div id="sessionRecap"></div>
             <div class="pr-recap-list" id="prRecapContent"></div>
             <p class="pr-recap-footnote no-display" id="prRecapFootnote">
                 ** Not lift-validated. This estimate uses the general Epley formula until a formula is added to the exercise library.
@@ -358,7 +396,7 @@
         <div class="modal modal-md">
             <h1 class="modal-title">MANUAL WORKOUT LOG</h1>
             <div class="m-b-20">
-                <input type="text" class="library-search" id="manualExerciseSearch"
+                <input type="text" class="library-search" id="manualExerciseSearch" aria-label="Search for an exercise"
                     placeholder="Search exercise name..." oninput="searchManualExercises()">
             </div>
             <div id="manualSearchResults" class="m-b-20" style="max-height: 200px; overflow-y: auto;"></div>

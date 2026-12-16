@@ -179,7 +179,7 @@ function logTotals(log) {
     let volumeKg = 0;
     for (const exercise of log.exercises) {
         sets += exercise.sets.length;
-        for (const set of exercise.sets) volumeKg += set.weight * set.reps;
+        for (const set of exercise.sets) volumeKg += (Number(set.weight) || 0) * (Number(set.reps) || 0);
     }
     return { sets, volumeKg };
 }
@@ -268,7 +268,7 @@ function escapeInlineJsString(value) {
  */
 function generateSetHTML(options) {
     const { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, isOptional, prevReps, prevWeight, targetReps, targetWeight, hasProgressionTarget } = options;
-    const displayWeightValue = isEdit && weight > 0 ? displayWeight(weight) : weight;
+    const displayWeightValue = isEdit && weight > 0 ? Math.round(kgToLbs(weight) * 10) / 10 : weight;
     let mode = 'workout';
     if (isEdit) mode = 'edit';
     if (isManual) mode = 'manual';
@@ -283,19 +283,23 @@ function generateSetHTML(options) {
         commonAttrs = `data-mode="workout" data-exercise="${escapeAttr(key)}" data-set="${setIdx}"${isOptional ? ' data-optional="true"' : ''}`;
     }
 
-    const repsPlaceholder = targetReps || (prevReps ? `${prevReps}` : 'REPS');
-    const weightPlaceholder = isWarmup ? (prevWeight ? `${prevWeight}` : 'WEIGHT') : (targetWeight ?? (prevWeight ? `${prevWeight}` : 'WEIGHT'));
+    const repsPlaceholder = targetReps || prevReps || '–';
+    const previous = prevWeight || '–';
+    const weightPlaceholder = isWarmup ? previous : targetWeight ?? previous;
+    const hints = targetWeight == null ? '' : ` data-warmup="${escapeAttr(previous)}" data-work="${escapeAttr(targetWeight)}"`;
     const inputClass = hasProgressionTarget ? 'set-input progression-target-input' : 'set-input';
-
+    const check = mode === 'workout' && !isOptional && options.exerciseId;
+    const number = setIdx + 1;
     return `
-        <div class="set-input-group" data-mode="${mode}">
-            <span class="set-label">Set ${setIdx + 1}</span>
-            <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="Toggle warm-up for set ${setIdx + 1}" aria-pressed="${isWarmup ? 'true' : 'false'}" ${commonAttrs}>W</button>
-            <div class="set-inputs">
-                <input type="number" class="${inputClass}" aria-label="Set ${setIdx + 1} reps" placeholder="${escapeAttr(repsPlaceholder)}" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
-                <span class="input-separator">/</span>
-                <input type="number" class="${inputClass}" aria-label="Set ${setIdx + 1} weight" placeholder="${escapeAttr(weightPlaceholder)}" value="${escapeAttr(displayWeightValue || '')}" data-type="weight" ${commonAttrs}>
-            </div>
+        <div class="set-input-group${check ? ' track-set' : ''}" data-mode="${mode}">
+            ${!setIdx ? '<div class="set-legend" aria-hidden="true"><span>Set</span><span>Type</span><span>Reps</span><span>Weight (lb)</span></div>' : ''}
+            <span class="set-number">${number}</span>
+            <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="Toggle warm-up for set ${number}" aria-pressed="${!!isWarmup}" ${commonAttrs}>
+                <span>Warm-up</span><span>Work</span>
+            </button>
+            <input type="number" inputmode="numeric" class="${inputClass}" aria-label="Set ${number} reps" placeholder="${escapeAttr(repsPlaceholder)}" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
+            <input type="number" inputmode="decimal" step="any" class="${inputClass}" aria-label="Set ${number} weight in pounds" placeholder="${escapeAttr(weightPlaceholder)}" value="${escapeAttr(displayWeightValue || '')}" data-type="weight"${hints} ${commonAttrs}>
+            ${check ? `<button class="check-set" data-check="${escapeAttr(options.exerciseId)}" data-index="${setIdx}" aria-label="Complete set ${number}" aria-pressed="false">○</button>` : ''}
         </div>`;
 }
 
@@ -307,8 +311,11 @@ function generateExerciseHTML(exercise, key, setsHtml, options = {}) {
     const numSets = (setsHtml.match(/set-input-group/g) || []).length;
     const mode = isEdit ? 'edit' : 'workout';
 
+    const id = escapeAttr(exercise.id);
+    const name = escapeHtml(String(exercise.name || '').toUpperCase());
     const headerActions = isEdit ? '' : `
         <div class="exercise-meta-col">
+            ${!isOptional ? `<button data-swap="${id}">Swap</button><button data-fold="${id}" hidden></button>` : ''}
             <button class="btn-history" data-exercise-id="${escapeAttr(exercise.id)}">History</button>
             ${hasProgressionTarget ? `<button class="btn-coach" id="coach-btn-${escapeAttr(key)}" data-exercise-key="${escapeAttr(key)}">Coach</button>` : ''}
         </div>`;
@@ -334,13 +341,12 @@ function generateExerciseHTML(exercise, key, setsHtml, options = {}) {
         <div class="exercise-item ${isDone ? 'exercise-done' : ''} ${isPR ? 'exercise-pr' : ''}" id="${isEdit ? '' : `exercise-${escapeAttr(key)}`}" data-mode="${mode}">
             <div class="exercise-header">
                 <div class="exercise-info-col">
-                    <h4 class="exercise-name ${isEdit ? '' : 'cursor-pointer'}" ${isEdit ? '' : `data-exercise-id="${escapeAttr(exercise.id)}"`}>
-                        ${escapeHtml(String(exercise.name || '').toUpperCase())}
-                    </h4>
+                    <h4 class="exercise-name">${isEdit ? name : `<button class="exercise-name cursor-pointer" data-exercise-id="${id}" title="View instructions">${name}</button>`}</h4>
                     <p class="exercise-muscles">${escapeHtml((exercise.muscles || []).join(' • '))}</p>
                 </div>
                 ${headerActions}
             </div>
+            ${options.guideHtml || ''}
             <div class="sets-grid">${setsHtml}</div>
             ${volumeIndicator}
             ${!isEdit && hasProgressionTarget ? `<span id="coach-status-${escapeAttr(key)}" class="exercise-coach-status" role="status" aria-live="polite" hidden></span>` : ''}
@@ -368,10 +374,10 @@ function generateLogEntryHTML(log, options = {}) {
             ${isFull ? `<div class="log-entry-content"><div>` : ''}
             <div class="log-date">${dateStr}</div>
             <div class="log-workout-name">${escapeHtml(log.workoutName)}</div>
-            <div class="log-stats">${totalSets} sets • ${displayVol} lbs</div>
+            <div class="log-stats">${totalSets} sets • ${displayVol} lbs${globalThis.window?.workoutOffline?.isPending(log.id) ? ' · Pending sync' : ''}</div>
             <div class="log-actions">
                 <button class="btn btn-secondary btn-small" data-action="view-log" data-log-id="${escapeAttr(log.id)}">View</button>
-                <button class="btn btn-export btn-small" data-action="export-log" data-log-id="${escapeAttr(log.id)}">CSV</button>
+                <button class="btn btn-secondary btn-small" data-action="export-log" data-log-id="${escapeAttr(log.id)}">CSV</button>
             </div>
             ${isFull ? `</div></div>` : ''}
         </div>`;

@@ -1,0 +1,16 @@
+#offlineStatus:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 16px;
+    padding: 12px 16px;
+    border: 1px solid #78572b;
+    border-radius: 10px;
+    background: #30261b;
+    color: #ffd28a;
+    font-size: .9rem;
+    line-height: 1.45;
+}
+#offlineStatus span { flex: 1 1 220px; overflow-wrap: anywhere; }
+#offlineStatus button { color: inherit; border-color: #93703d; }

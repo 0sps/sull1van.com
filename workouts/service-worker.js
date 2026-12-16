@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'seans-log-';
-const CACHE_NAME = 'seans-log-v39-source';
+const CACHE_NAME = 'seans-log-v41-source';
 // Keep the service worker focused on the app shell and static configuration.
 const NETWORK_FIRST_ASSETS = [
     './index.html',
@@ -14,6 +14,16 @@ const NETWORK_FIRST_ASSETS = [
     './js/config.js',
     './js/config-loader.js',
     './css/base.css',
+    './js/navigation.js',
+    './js/muscles.js',
+    './js/insights.js',
+    './js/insights-view.js',
+    './js/workout-session.js',
+    './js/session-view.js',
+    './js/offline.js',
+    './css/shell.css',
+    './css/session.css',
+    './css/offline.css',
     './js/workout-date.js',
     './js/workout-app.js',
     './js/workout-logic.js',

@@ -7,10 +7,24 @@ class StaleWriteError extends Error {
     }
 }
 
+// Firestore maps need not preserve insertion order. An acknowledged retry may
+// differ in completion time, but may never replace a different set or note.
+export function sameSubmission(a, b) {
+    function content({ revision, updatedAt, ...record }) {
+        if (record.sessionId) {
+            delete record.date;
+            delete record.durationSeconds;
+        }
+        return JSON.stringify(record, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    }
+    return content(a) === content(b);
+}
+
 // Compare against the original version on every retry, even when the JSON
 // editor changes the ID, revision, or timestamp in the proposed payload.
 async function commitWorkout(firebase, log, {
-    requireExisting = false, remove = false, originalId = log.id, baseVersion = log
+    createOnly = false, requireExisting = false, remove = false, originalId = log.id, baseVersion = log
 } = {}) {
     if (!firebase.firebaseRunTransaction || !firebase.firebaseDb) {
         throw new Error('Transactional workout saving is unavailable. Reload and try again.');
@@ -25,6 +39,10 @@ async function commitWorkout(firebase, log, {
         const snap = await tx.get(ref);
         const remote = snap.exists() ? snap.data() : null;
         const remoteRevision = Number.isInteger(remote?.revision) ? remote.revision : null;
+        if (remote && createOnly) {
+            if (sameSubmission(log, remote)) return remote;
+            throw new StaleWriteError(remote);
+        }
         if (remote) {
             if (revision !== remoteRevision || (revision === null && (remote.updatedAt || null) !== updatedAt)) {
                 throw new StaleWriteError(remote);
@@ -47,7 +65,9 @@ async function commitWorkout(firebase, log, {
         if (moving) tx.delete(ref);
         return next;
     });
-    if (!remove) {
+    if (createOnly && typeof nextRevision === 'object') {
+        Object.assign(log, nextRevision);
+    } else if (!remove) {
         log.revision = nextRevision;
         log.updatedAt = nextUpdatedAt;
     }
@@ -56,7 +76,8 @@ async function commitWorkout(firebase, log, {
 // --- Local workout drafts ---
 const DRAFT_TTL = 48 * 60 * 60 * 1000;
 
-function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorkoutData, getScheduledDraftKey }) {
+function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorkoutData, getScheduledDraftKey, onStorageError }) {
+    let failed = false;
     function getUnscheduledDrafts() {
         try {
             const saved = JSON.parse(getStorage().getItem(getProgressStorageKey()) || '{}');
@@ -64,7 +85,7 @@ function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorko
             return Object.entries(saved)
                 .filter(([key, draft]) => !scheduled.has(key) && draft.workout?.exercises?.length &&
                     Date.now() - draft.timestamp <= DRAFT_TTL &&
-                    (Object.keys(draft.exerciseData || {}).length || draft.extraCreditExerciseIds?.length))
+                    (draft.session?.startedAt || Object.keys(draft.exerciseData || {}).length || draft.extraCreditExerciseIds?.length))
                 .map(([key, draft]) => ({ key, workout: draft.workout, day: draft.workoutDay }));
         } catch {
             return [];
@@ -99,7 +120,12 @@ function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorko
             }
             progress[dayKey] = { ...draft, timestamp: Date.now() };
             storage.setItem(key, JSON.stringify(progress));
+            if (failed) onStorageError?.(false);
+            failed = false;
+            return true;
         } catch (error) {
+            if (!failed) onStorageError?.(true);
+            failed = true;
             console.error('Error saving workout progress:', error);
         }
     }
@@ -194,6 +220,7 @@ function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorko
             const remap = values => Object.fromEntries(Object.entries(values || {}).map(([key, value]) =>
                 [key.replace(/^(bonus_)?[0-9]+_/, (_, bonus) => `${bonus || ''}${currentWorkoutDay}_`), value]));
             return {
+                ...(currentData.session ? { session: currentData.session } : {}),
                 exerciseData: remap(currentData.exerciseData),
                 setCounts: remap(currentData.setCounts),
                 extraCreditExerciseIds: Array.isArray(currentData.extraCreditExerciseIds) ? currentData.extraCreditExerciseIds : [],
@@ -243,3 +270,48 @@ function createDraftStore({ getStorage, getProgressStorageKey, getPlan, getWorko
 export {
     commitWorkout, createDraftStore
 };
+
+// Store one atomic record per account. Acknowledging an upload advances the
+// season snapshot and removes its queued copy in the same disk transaction.
+// This path runs on history reads and completed workouts, never per keystroke.
+export function accountJournal(firebase) {
+    const user = firebase.currentUser;
+    const key = user?.uid || user?.email?.trim().toLowerCase();
+    if (!key) return null;
+    let idb;
+    try { idb = firebase.indexedDB; } catch { return null; }
+    if (!idb) return null;
+
+    return change => new Promise((resolve, reject) => {
+        const request = idb.open('seans-log:workouts:v1', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('accounts');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const db = request.result;
+            try {
+                const tx = db.transaction('accounts', change ? 'readwrite' : 'readonly');
+                const store = tx.objectStore('accounts');
+                const read = store.get(key);
+                let data;
+                tx.oncomplete = () => resolve(data);
+                tx.onabort = () => reject(tx.error);
+                read.onsuccess = () => {
+                    try {
+                        data = read.result || { pending: [] };
+                        if (change) {
+                            change(data);
+                            store.put(data, key);
+                        }
+                    } catch (error) {
+                        reject(error);
+                        tx.abort();
+                    }
+                };
+            } catch (error) {
+                reject(error);
+            } finally {
+                db.close();
+            }
+        };
+    });
+}

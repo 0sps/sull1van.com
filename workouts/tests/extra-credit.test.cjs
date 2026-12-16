@@ -15,6 +15,7 @@ function setup() {
     const modals = [];
     const logs = [];
     const context = vm.createContext({
+        session: {}, sessionWorkout: require('../js/workout-session.js').sessionWorkout, crypto,
         isSaving: false, currentWorkoutDay: 1, extraCreditExerciseIds: [], trainingPlanData: {}, resumedDraft: null,
         currentExerciseData: { '1_ex366': { 0: { reps: '15' } } },
         currentSetCounts: { '1_ex366': 1 }, completedExerciseState: {}, exercisePrResults: {},
@@ -186,7 +187,7 @@ function delayedSave(c) {
     let finish;
     const card = {}, button = {};
     c.document.getElementById = id => id === 'workoutCard' ? card : button;
-    Object.assign(c, { generateLogId: () => 'log-id', activeSeason: null, buildWorkoutPrRecap: () => [],
+    Object.assign(c, { window: {}, renderWorkoutPrRecap() {}, sessionLogFields: () => ({}), generateLogId: () => 'log-id', activeSeason: null, buildWorkoutPrRecap: () => [],
         saveWorkoutLog: () => new Promise(resolve => { finish = resolve; }), showButtonSuccess() {}, refreshUI() {} });
     vm.runInContext(source.match(/^async function saveWorkoutData\([^]*?\n}/m)[0], c);
     return { card, button, finish: success => finish(success) };

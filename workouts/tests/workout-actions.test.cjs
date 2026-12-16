@@ -157,8 +157,9 @@ test('manual inputs unlock on failure and stay locked until a successful save fi
         if (!elements.has(id)) elements.set(id, {});
         return elements.get(id);
     };
-    let finish, afterSuccess;
+    let finish, afterSuccess, shown;
     const c = vm.createContext({
+        window: {}, buildWorkoutPrRecap: log => [log.id], renderWorkoutPrRecap(log, items) { shown = items; },
         document: { getElementById }, isSaving: false, activeSeason: null, generateLogId: () => 'sample',
         saveWorkoutLog: () => new Promise(resolve => { finish = resolve; }),
         showButtonSuccess(btn, text, duration, callback) { if (callback) afterSuccess = callback; },
@@ -178,7 +179,9 @@ test('manual inputs unlock on failure and stay locked until a successful save fi
             c.openManualLogModal();
             assert.equal(c.selectedManualExerciseId, 'ex001');
             afterSuccess();
+            assert.deepEqual(shown, ['sample']);
         } else {
+            assert.equal(shown, undefined);
             assert.ok(c.manualLogData.ex001);
         }
         assert.equal(inputs.inert, false);
@@ -195,6 +198,7 @@ test('one input updates draft, volume and working sets once, with no DOM rescan'
             addEventListener(event, callback) { events[event] = callback; },
             getElementById: id => id.startsWith('exercise-volume-') ? volume : { addEventListener() {} }
         },
+        live: { bind() {}, startEntry() {} }, coach: { bindGuideSettings() {} },
         renderExtraCreditLibrary() {}, renderLibrary() {},
         checkExerciseCompletion(key, sets) { checks.push(sets); },
         saveWorkoutProgress() { saved.push(clone(c.currentExerciseData)); }
@@ -232,12 +236,19 @@ test('one input updates draft, volume and working sets once, with no DOM rescan'
     type(0, 'reps', '10', true);
     assert.equal(checks.at(-1)[0].reps, 10);
     assert.equal(saved.at(-1).bonus_lift[0].isWarmup, false);
+    c.currentSetCounts.lift = 1;
+    c.currentExerciseData = {};
+    type(0, 'reps', '8');
+    assert.equal(saved.at(-1).lift[0].isWarmup, false);
+    assert.equal(checks.at(-1)[0].reps, 8);
 });
 
 test('library renders on demand and shares its index with exercise pickers until catalog replacement', () => {
-    const nodes = { librarySearch: { value: '' }, muscleFilter: {}, libraryGrid: {}, libraryTab: { style: {}, classList: { add() {} } } };
-    const tab = { dataset: { tab: 'library' }, addEventListener(type, fn) { this.click = fn; }, classList: { add() {}, remove() {} } };
+    const nodes = { librarySearch: { value: '' }, muscleFilter: {}, libraryGrid: {}, libraryResults: {}, libraryTab: { style: {}, classList: { add() {} } } };
+    const tab = { dataset: { tab: 'library' }, addEventListener(type, fn) { this.click = fn; }, classList: { toggle() {} }, setAttribute() {} };
     const c = vm.createContext({
+        window: { location: { hash: '' }, history: { pushState() {} }, addEventListener() {}, scrollTo() {} },
+        live: { sync() {} },
         ...require('../js/workout-logic.js'),
         exercisesData: { ex001: { name: 'Row', muscles: ['Back'], category: 'Pull' },
             ex002: { name: 'Bench', muscles: ['Chest'], category: 'Push' } },

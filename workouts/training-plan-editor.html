@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Sean's Log">
-    <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/base.css">
     <style>
         :root {
@@ -614,9 +614,11 @@
             }
         }
     </style>
+    <link rel="stylesheet" href="css/shell.css">
+    <script defer src="js/navigation.js"></script>
 </head>
 
-<body data-workouts-page="editor">
+<body class="log-shell" data-workouts-page="editor">
     <div class="bg-pattern"></div>
     <div id="loadingOverlay" class="loading-overlay">
         <div class="loading-spinner"></div>
@@ -640,14 +642,10 @@
             </div>
         </header>
 
-        <nav class="nav-tabs" aria-label="Plan editor navigation">
-            <a class="nav-tab" href="app.html">&lt;-- Back To Homepage</a>
-            <span class="nav-tab active">Plan Editor</span>
-        </nav>
+        <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
 
         <p class="page-copy">
-            Edit the training schedule and exercise prescriptions. Changes stay local on this page until you submit and confirm,
-            then the plan is synced to the server.
+            Edit your schedule and sets here. The saved plan changes only after you review and confirm.
         </p>
 
         <main class="editor-layout">

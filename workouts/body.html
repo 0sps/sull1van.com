@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <title>BODY | Sean's Log</title>
-    <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <style>
         :root {
@@ -505,8 +505,10 @@
         ::-webkit-scrollbar-thumb { background: var(--border); }
         ::-webkit-scrollbar-thumb:hover { background: var(--accent-primary); }
     </style>
+    <link rel="stylesheet" href="css/shell.css">
+    <script defer src="js/navigation.js"></script>
 </head>
-<body>
+<body class="log-shell" data-workouts-page="body">
 <div class="loading-overlay" id="loadingOverlay">
     <div class="loading-spinner"></div>
     <p class="loading-text">Loading...</p>
@@ -520,12 +522,13 @@
             <a href="app.html" class="back-btn">← Back</a>
         </div>
     </header>
+        <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
 
     <!-- ============================================================ -->
     <!-- BODY MEASUREMENTS SECTION (NEW)                              -->
     <!-- ============================================================ -->
-    <div class="page-title">BODY MEASUREMENTS</div>
-    <div class="page-subtitle">Optional log · fast trend view</div>
+    <div class="page-title">Body measurements</div>
+    <div class="page-subtitle">Measurements and trends</div>
 
     <!-- Unit Toggle -->
     <div class="unit-toggle-row">
@@ -539,17 +542,22 @@
             <div class="body-summary">
                 <div class="body-summary-copy">
                     <strong>Quick log</strong>
-                    Trends stay up front. Entry opens only when needed.
+                    Record weight, body fat or individual measurements.
                 </div>
-                <button class="btn-load" onclick="openMeasurementModal()">LOG MEASUREMENTS</button>
+                <button class="btn-load" onclick="openMeasurementModal()">Log measurements</button>
             </div>
         </div>
 
         <!-- Explore Data -->
         <div class="section-card explore-section">
             <div class="section-title">Body Trends</div>
+            <div class="load-bar" id="compare">
+                <button class="btn-load" id="compareBodyBtn" onclick="compareBody()">Compare with workouts</button>
+                <span class="date-range-hint" id="compareBodyStatus" role="status">Opens a one-time comparison in this tab. Measurements stay out of your workout database.</span>
+            </div>
             <div class="metric-picker" id="metricPicker">
                 <button class="metric-btn active" data-metric="weight" onclick="selectMetric('weight')">Weight</button>
+                <button class="metric-btn" data-metric="bodyFat" onclick="selectMetric('bodyFat')">Body fat</button>
                 <button class="metric-btn" data-metric="height" onclick="selectMetric('height')">Height</button>
                 <button class="metric-btn" data-metric="waist" onclick="selectMetric('waist')">Waist</button>
                 <button class="metric-btn" data-metric="rightWrist" onclick="selectMetric('rightWrist')">R. Wrist</button>
@@ -560,7 +568,7 @@
                 <button class="metric-btn" data-metric="rightCalf" onclick="selectMetric('rightCalf')">R. Calf</button>
             </div>
             <div class="load-bar">
-                <button class="btn-load" id="loadDataBtn" onclick="loadBodyData()">LOAD DATA</button>
+                <button class="btn-load" id="loadDataBtn" onclick="loadBodyData()">Load data</button>
                 <span class="date-range-hint">Last 6 months</span>
                 <span class="load-status" id="loadStatus"></span>
             </div>
@@ -684,6 +692,10 @@
                     <input type="number" id="mWeight" step="0.1" min="0">
                 </div>
                 <div class="measurement-group">
+                    <label for="mBodyFat">Measured body fat (%)</label>
+                    <input type="number" id="mBodyFat" step="0.1" min="0.1" max="99.9">
+                </div>
+                <div class="measurement-group">
                     <label>Height (<span class="length-unit-label">in</span>)</label>
                     <input type="number" id="mHeight" step="0.5" min="0" oninput="updateHeightDisplay()">
                     <div class="height-display" id="heightDisplay"></div>
@@ -760,6 +772,7 @@
     window.firebaseWhere = where;
 
     onAuthStateChanged(auth, (user) => {
+        window.currentUser = null;
         if (user) {
             if ((user.email || '').toLowerCase() === 'sspsful@gmail.com' && user.emailVerified) {
                 window.currentUser = user;
@@ -804,6 +817,7 @@ let bodyChart = null; // Chart.js instance
 // Examples and stored measurements use pounds and inches.
 const METRICS = {
     weight:     { label: 'Weight',      type: 'weight', example: 185 },
+    bodyFat:    { label: 'Body fat',    type: 'percent', example: 15.5, metricDigits: 1 },
     height:     { label: 'Height',      type: 'length', example: 72 },
     rightWrist: { label: 'Right Wrist', type: 'length', example: 7.25, metricDigits: 1 },
     waist:      { label: 'Waist',       type: 'length', example: 33 },
@@ -828,7 +842,7 @@ function cmToIn(cm) { return cm / 2.54; }
 
 function convertToStorageUnits(value, type) {
     // Convert from current display units to storage units (lbs / inches)
-    if (currentUnits === 'imperial') return value;
+    if (currentUnits === 'imperial' || type === 'percent') return value;
     if (type === 'weight') return kgToLbs(value);
     if (type === 'length') return cmToIn(value);
     return value;
@@ -836,13 +850,14 @@ function convertToStorageUnits(value, type) {
 
 function convertFromStorageUnits(value, type, units = currentUnits) {
     // Convert from storage units (lbs / inches) to the requested display units
-    if (units === 'imperial') return value;
+    if (units === 'imperial' || type === 'percent') return value;
     if (type === 'weight') return lbsToKg(value);
     if (type === 'length') return inToCm(value);
     return value;
 }
 
 function getDisplayUnit(type) {
+    if (type === 'percent') return '%';
     if (currentUnits === 'metric') {
         return type === 'weight' ? 'kg' : 'cm';
     }
@@ -957,6 +972,12 @@ async function saveBodyMeasurements() {
         storageFields[key] = Number.isFinite(value) && value > 0
             ? Math.round(convertToStorageUnits(value, metric.type) * 100) / 100 : null;
     }
+    const fat = measurementInput('bodyFat');
+    if (fat.validity?.badInput || (fat.value !== '' && !(storageFields.bodyFat > 0 && storageFields.bodyFat < 100))) {
+        alert('Enter a measured body fat percentage between 0 and 100, or leave it blank.');
+        fat.focus();
+        return;
+    }
     if (!Object.values(storageFields).some(value => value > 0)) {
         alert('Please enter at least one measurement.');
         return;
@@ -1011,6 +1032,42 @@ window.saveBodyMeasurements = saveBodyMeasurements;
 // ============================================================================
 // LOAD DATA
 // ============================================================================
+// Body and Workouts use independent Firebase projects. Transfer only the
+// selected metrics for a single comparison, without copying credentials.
+async function compareBody() {
+    const user = window.currentUser;
+    const button = document.getElementById('compareBodyBtn');
+    const status = document.getElementById('compareBodyStatus');
+    if (!user?.emailVerified || !user.email) {
+        status.textContent = 'Log in to Body to compare your measurements.';
+        return;
+    }
+    button.disabled = true;
+    status.textContent = 'Loading measurements…';
+    try {
+        const snapshot = await window.firebaseGetDocs(window.firebaseQuery(
+            window.firebaseCollection(window.firebaseDb, 'bodyMeasurements'),
+            window.firebaseWhere('userId', '==', user.uid)
+        ));
+        if (window.currentUser?.uid !== user.uid) return;
+        const rows = snapshot.docs.map(doc => {
+            const { date, weight, waist, bodyFat } = doc.data();
+            return { date, weight, waist, bodyFat };
+        }).filter(row => row.date && (row.weight || row.waist || row.bodyFat));
+        if (!rows.length) {
+            status.textContent = 'Log weight, waist or body fat to compare with your lifts.';
+            return;
+        }
+        sessionStorage.setItem('workouts:compare-body', JSON.stringify({ owner: user.email.toLowerCase(), time: Date.now(), rows }));
+        window.location.assign('progression.html#insights');
+    } catch {
+        status.textContent = 'Could not open the comparison. Check your connection and allow storage for this tab.';
+    } finally {
+        button.disabled = false;
+    }
+}
+window.compareBody = compareBody;
+
 async function loadBodyData() {
     const btn = document.getElementById('loadDataBtn');
     const statusEl = document.getElementById('loadStatus');
@@ -1142,11 +1199,11 @@ function renderChart(metric) {
             datasets: [{
                 label: `${metricInfo.label} (${displayUnit})`,
                 data: values,
-                borderColor: '#ff3d00',
+                borderColor: '#94e4cd',
                 backgroundColor: gradient,
                 borderWidth: 2,
-                pointBackgroundColor: '#ff6d3d',
-                pointBorderColor: '#ff3d00',
+                pointBackgroundColor: '#94e4cd',
+                pointBorderColor: '#94e4cd',
                 pointBorderWidth: 2,
                 pointRadius: 4,
                 pointHoverRadius: 7,
@@ -1174,7 +1231,7 @@ function renderChart(metric) {
                 },
                 tooltip: {
                     backgroundColor: 'rgba(17, 17, 19, 0.95)',
-                    titleColor: '#ff6d3d',
+                    titleColor: '#94e4cd',
                     bodyColor: '#fff',
                     borderColor: '#2a2a2d',
                     borderWidth: 1,

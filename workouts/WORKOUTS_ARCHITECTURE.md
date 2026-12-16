@@ -22,7 +22,7 @@ flowchart LR
     end
 
     subgraph Browser["Browser runtime"]
-        SW["Service Worker<br/>cache seans-log-v39-catalog-REVISION"]
+        SW["Service Worker<br/>cache seans-log-v41-catalog-REVISION"]
         LS["localStorage<br/>catalog + config cache + workout drafts"]
         Charts["Chart.js<br/>body metrics charts"]
     end
@@ -57,6 +57,10 @@ flowchart LR
     App --> Seeds
     Progression --> Seeds
     Editor --> Seeds
+    LocalDB["IndexedDB per account<br/>pending workouts and season snapshot"]
+    App <--> LocalDB
+    Progression <--> LocalDB
+    Body -->|One-time comparison in session storage| Progression
     App <--> LS
     Progression <--> LS
     Data <--> LS
@@ -78,11 +82,11 @@ flowchart LR
 | --- | --- | --- |
 | `index.html` | Login screen and redirect gate. Uses Google sign-in and only redirects to approved local pages. | Firebase Auth only |
 | `app.html` | Logger markup, Firebase sign-in and service worker registration. The entry module is `js/workout-app.js`. | `exercises/metadata`, `exercises/catalog`, `users/{email}`, `users/{email}/workouts`, `users/{email}/config/*`, `workoutProgress_{email}` |
-| `progression.html` | Active-season progression dashboard. Queries only workouts on or after `activeSeason.startDate`, derives each lift's baseline from its first season performance, and shows season PRs, rolling seven-day activity, relative targets, and strength/load charts. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts`, `trainingPlan`, `progressionPlan`, `activeSeason`, local config cache |
+| `progression.html` | Season records and goals, strength, muscle volume, consistency and season comparisons. Additional history loads on demand for longer periods. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts`, `trainingPlan`, `progressionPlan`, `activeSeason`, local config cache |
 | `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts` |
 | `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises/metadata`, `exercises/catalog`, `users/{email}/config/trainingPlan`, local config cache |
 | `body.html` | Body measurements dashboard, Chart.js visualization, and USAF/PFRA-style scoring tools. | Top-level `bodyMeasurements` collection filtered by `userId` |
-| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v39-catalog-REVISION` |
+| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v41-catalog-REVISION` |
 | `js/strength.js` | Shared formula classifier and estimated 1RM calculator. Treats `NONE` as rep-only, uses Epley for blank formulas, and uses the actual rep count in estimate calculations. | Exercise metadata and working sets supplied by page callers; no direct Firestore calls |
 | `js/config-loader.js` | Shared plan transactions, per-user cache and bundled seed loading for the logger, dashboard and editor. Editor access requires server confirmation for writes. | User configs and bundled JSON; page-owned cache helpers |
 | `css/base.css` | Shared identical declarations for the logger, progression dashboard, and training-plan editor. Page scopes use zero specificity, and local styles retain their overrides. | No user data |
@@ -92,13 +96,16 @@ flowchart LR
 
 ## Logger modules
 
-Start in `js/workout-app.js` for UI events. To trace a save, follow `completeWorkout` into `buildWorkoutPayload` in `workout-logic.js`, then `saveWorkoutData` into `commitWorkout` in `workout-storage.js`.
+Start in `js/workout-app.js` for UI events. To trace a save, follow `completeWorkout` into `buildWorkoutPayload` in `workout-logic.js`, then `saveWorkoutData` through the pending queue in `offline.js` to `commitWorkout` in `workout-storage.js`.
 
 | Module | Responsibility |
 | --- | --- |
 | `workout-app.js` | Manage page state, event handlers, screen updates and file downloads. |
 | `workout-logic.js` | Validate entries, calculate totals, prepare submitted sets and format HTML, PR charts and CSV. |
-| `workout-storage.js` | Manage local drafts and revision-checked workout saves, ID moves and deletes shared with Data Explorer. |
+| `session-view.js` | Coordinate focus, rest, wake lock, undo and lift controls. |
+| `workout-session.js` | Derive the displayed workout, session time, substitution ranking, plan changes and recaps. |
+| `offline.js` | Queue new workouts, retry uploads, handle conflicts and export JSON. |
+| `workout-storage.js` | Manage account-specific IndexedDB snapshots, local drafts and revision-checked workout saves, ID moves and deletes shared with Data Explorer. |
 
 The logger and progression dashboard use `js/workout-history.js` to query the active season once, newest first. The logger derives Recent from the first five entries. Edits and deletes replace the in-memory list, which invalidates cached recommendations. Changing the season reloads the complete date range. Data Explorer compares the version opened in its editor with the current document when the undo countdown finishes. A conflicting delete restores the latest server snapshot.
 
@@ -125,6 +132,13 @@ erDiagram
         string workoutName
         int revision
         array exercises
+        string seasonId
+        string sessionId
+        string startedAt
+        int durationSeconds
+        array plannedExercises
+        string notes
+        int effort
         string updatedAt
     }
 
@@ -143,6 +157,7 @@ erDiagram
         number height
         number waist
         number chest
+        number bodyFat
         string updatedAt
     }
 
@@ -245,36 +260,31 @@ Configuration files:
 
 ## Workout Logging Flow
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant App as app.html
-    participant Coach as js/coach.js
-    participant LS as localStorage
-    participant FS as Firestore
+1. Sign in online and load the plan, catalog and active season. The logger can reuse a matching saved season when offline.
+2. **Start workout** focuses on a single lift. Entering data from the overview also starts the clock. Pauses stop elapsed time and rest. Completing a set starts a 90-second rest by default. Adjust it in 15-second steps or skip it. Focus requests a screen wake lock where supported.
+3. A local draft saves set entries, checked rows, order, swaps, clocks and optional effort and notes. Drafts expire after 48 hours. **Undo** reopens the last checked set and keeps the entered values.
+4. **Swap** ranks alternatives using movement, muscle tags, equipment and recent history. Session swaps stay in the draft. A confirmed plan change uses an online transaction against the loaded plan version. Entered rows must be cleared before a swap.
+5. New scheduled logs can include a session ID, start time, duration in seconds, planned lifts, notes and effort. Older logs and manual entries can omit these fields. The recap compares working sets against earlier sessions and includes new records when present.
 
-    User->>App: opens app.html after login
-    App->>FS: load or seed config documents
-    App->>FS: query the active season once, newest first
-    App->>LS: load the selected workout draft
-    App->>Coach: calculate targets and recommendations
-    User->>App: enter sets, reps and weights
-    App->>LS: save the draft after each change
-    User->>App: save workout
-    App->>FS: submit workout in a transaction
-    alt commit succeeds
-        App->>LS: clear only the unchanged submitted draft
-        App->>App: refresh workout, logs and stats
-    else commit fails
-        App->>App: keep the entered sets for retry
-    end
-```
+## Training insights and Body
+
+The dashboard reuses the active season and requests earlier logs when a report needs them. Season comparisons require an earlier season with tagged workouts. Consistency uses the current training schedule from its anchor date. Historical plan edits can affect the comparison. The muscle map counts a working set for each matching region, so regional totals can overlap.
+
+**Compare with workouts** on the Body page sends dated weight, waist and measured body fat through session storage in the same tab. Progression consumes the packet once, checking the verified account and a five-minute expiry. Body measurements stay in their own project. Relative strength uses a weight no more than 30 days before the lift. Lean mass is an estimate from weight and measured body fat.
+
+## Offline saves and recovery
+
+The logger records new workouts, including manual entries, in an account-specific IndexedDB queue. If local storage is unavailable, a confirmed server transaction is required. A retry uses the original document ID. Identical submissions count as success. A conflicting server copy stays intact and the local copy remains available for export. Editing or deleting saved logs still requires a connection.
+
+Sync runs while the logger is open, on reconnect, when the tab becomes visible and on the next launch. A pending count stays visible until the queue clears. The logger saves the preceding season snapshot when it applies a confirmed edit, deletion or season change. Adding a workout keeps any earlier recovery snapshot intact. Clearing site data can erase drafts and unsynced workouts.
+
+The JSON export includes the plans, active season, drafts, pending entries and available previous snapshot. Its scope is `all-workouts` for a successful online history read or `active-season` for a local fallback. The season and individual workout CSV downloads remain available.
 
 ## PWA / Offline Behavior
 
 ```mermaid
 flowchart TD
-    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v39-catalog-REVISION"]
+    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v41-catalog-REVISION"]
     Activate["service-worker activate"] --> Cleanup["Remove older seans-log caches"]
     Fetch["fetch event"] --> Shell{"network-first asset?"}
     Shell -->|yes| NetworkFirst["Network first; update cache; fallback to cache"]
@@ -299,9 +309,16 @@ workouts/
 ├── body.html                        # body metrics and PFRA scoring
 ├── data.html                        # workout data explorer/editor/export
 ├── training-plan-editor.html        # training plan editor
-├── css/workout.css                  # workout logger styles
+├── css/                             # base, shell, logger, session, offline, coach and progression styles
 ├── js/
 │   ├── workout-app.js               # logger entry, page state and events
+│   ├── navigation.js                # shared responsive navigation
+│   ├── session-view.js              # live workout controls
+│   ├── workout-session.js           # timing, substitutions and recap
+│   ├── offline.js                   # retries and backup export
+│   ├── insights.js                  # history indexing and reports
+│   ├── insights-view.js             # charts, muscle map and day details
+│   ├── muscles.js                   # muscle tags shared with substitutions
 │   ├── workout-logic.js             # validation, calculations and output formats
 │   ├── workout-storage.js           # drafts and workout transactions
 │   ├── workout-auth.js              # workout project and owner check

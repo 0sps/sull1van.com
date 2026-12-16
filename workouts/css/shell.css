@@ -1,0 +1,171 @@
+/* Shared frame. Keep feature-specific selectors in the page stylesheets. */
+.log-shell {
+    --nav-color: #ff895e;
+    --bg-primary: #0c0e10;
+    --bg-secondary: #15181b;
+    --bg-tertiary: #1e2226;
+    --text-primary: #f6f5f1;
+    --text-secondary: #c3c7cb;
+    --text-muted: #a1a8b0;
+    --border: #34393f;
+    --coach: #94e4cd;
+    --coach-border: #427e71;
+    --coach-soft: #162b27;
+    --warning: #f4bf70;
+    --success: #86e4ba;
+    --ui: 'DM Sans', system-ui, sans-serif;
+    --numbers: 'Space Mono', ui-monospace, monospace;
+    --dock: 0px;
+    font: 400 1rem/1.45 var(--ui);
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    padding-bottom: var(--dock);
+    -webkit-text-size-adjust: 100%;
+}
+.log-shell [hidden] { display: none !important; }
+.log-shell > .container { width: 100%; margin: auto; padding: 16px clamp(14px, 3vw, 36px) 40px; }
+.log-shell .bg-pattern { display: none; }
+.log-shell header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 18px;
+    padding: 0;
+    margin: 0 0 14px;
+    border: 0;
+}
+.log-shell .logo h1 {
+    font: 700 clamp(1.2rem, 3vw, 1.65rem)/1.1 var(--ui);
+    letter-spacing: -.04em;
+    color: var(--text-primary);
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    white-space: nowrap;
+}
+.log-shell .logo h1::before {
+    display: inline-block;
+    content: '';
+    width: 5px;
+    height: .8em;
+    margin: 0 16px 0 3px;
+    background: var(--nav-color);
+    box-shadow: 8px 0 var(--nav-color);
+    transform: skew(-16deg);
+}
+.log-shell .header-right, .log-shell .user-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+    color: var(--text-secondary);
+    font-size: .82rem;
+}
+.log-shell .header-right .btn, .log-shell .header-right .sync-status, .log-shell .back-btn {
+    font: 600 .8rem/1.3 var(--ui);
+    padding: 8px 10px;
+    letter-spacing: normal;
+    text-transform: none;
+    border-radius: 6px;
+    min-height: 0;
+}
+.log-shell #userEmail { text-overflow: ellipsis; white-space: nowrap; max-width: 21vw; overflow: hidden; }
+.log-shell .log-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 4px;
+    margin: 0 0 24px;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+}
+.log-shell .log-nav .nav-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    background: transparent;
+    padding: 10px 15px;
+    min-height: 48px;
+    font: 600 .94rem/1.25 var(--ui);
+    letter-spacing: normal;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 3px solid transparent;
+    box-shadow: none;
+    text-transform: none;
+    text-decoration: none;
+}
+.log-shell .log-nav .nav-tab.active { color: var(--nav-color); border-color: currentColor; }
+.log-shell .log-nav .nav-tab:hover { color: var(--text-primary); background: var(--bg-tertiary); }
+.log-shell :focus-visible { outline: 2px solid var(--coach); outline-offset: 2px; }
+.log-shell :is(button, a, input, summary, select, textarea) { touch-action: manipulation; scroll-margin-block: 100px calc(180px + var(--dock)); }
+.log-shell :is(.panel, .section-card, .modal, .plan-day, .library-exercise, .library-search) { border-radius: 12px; }
+.log-shell :is(.btn, .mode-option, .filter-chip, .unit-btn, .day-selector-item) { border-radius: 8px; }
+.log-shell :is(.btn, .filter-chip, .library-search, .unit-btn, .mode-option) { font-family: var(--ui); font-weight: 600; letter-spacing: 0; }
+.log-shell .btn { min-height: 42px; }
+.log-shell .btn-primary { background: var(--nav-color); color: #231006; box-shadow: none; }
+.log-shell .btn-primary:hover { background: #ffab8e; }
+.log-shell button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 760px) {
+    .log-shell { --dock: calc(62px + env(safe-area-inset-bottom, 0px)); }
+    .log-shell > .container { padding-top: 12px; }
+    .log-shell header { gap: 6px; margin-bottom: 10px; }
+    .log-shell .user-info, .log-shell .header-right > a, .log-shell #authButtons > a { display: none; }
+    .log-shell .header-right { gap: 5px; }
+    .log-shell .header-right .btn, .log-shell .header-right .sync-status { font-size: .75rem; padding: 7px; }
+    .log-shell .log-nav {
+        position: fixed;
+        z-index: 80;
+        inset: auto 0 0;
+        margin: 0;
+        background: #121518;
+        border: 0;
+        border-top: 1px solid var(--border);
+        padding: 0 0 env(safe-area-inset-bottom, 0px);
+        overflow: visible;
+        gap: 0;
+    }
+    .log-shell .log-nav .nav-tab {
+        min-width: 0;
+        min-height: 61px;
+        flex: 1 1 0;
+        flex-direction: column;
+        font-size: clamp(.65rem, 2.9vw, .79rem);
+        gap: 5px;
+        padding: 6px 0;
+        border-bottom: 0;
+        border-top: 2px solid transparent;
+    }
+    .log-shell .log-nav .nav-tab:focus-visible { outline-offset: -3px; }
+    .log-shell :is(input, textarea, select) { font-size: 1rem; }
+    .log-shell .modal-overlay .modal { width: 95%; max-height: 88dvh; padding: 16px; }
+    .log-shell .modal-actions { flex-wrap: wrap; }
+}
+
+/* Match the planning and measurement controls to the logger. */
+.log-shell[data-workouts-page="body"] :is(.page-title, .section-title, .body-summary h2),
+.log-shell[data-workouts-page="editor"] .panel-title :is(h2,h3) {
+    font: 700 1.3rem/1.2 var(--ui);
+    color: var(--text-primary);
+    letter-spacing: -.025em;
+}
+.log-shell[data-workouts-page="body"] .page-title { font-size: 1.8rem; }
+.log-shell[data-workouts-page="body"] :is(.btn-load, .calc-btn, .metric-btn, .unit-btn),
+.log-shell[data-workouts-page="editor"] :is(.day-button, .mode-option, .library-item) {
+    font: 600 .9rem/1.25 var(--ui);
+    text-transform: none;
+    letter-spacing: 0;
+    min-height: 42px;
+    border-radius: 8px;
+}
+.log-shell[data-workouts-page="body"] #compareBodyBtn { background: var(--coach-soft); color: var(--coach); border-color: var(--coach-border); }
+.log-shell[data-workouts-page="body"] .calc-btn:not(:disabled) { color: var(--bg-primary); background: var(--nav-color); }
+.log-shell[data-workouts-page="editor"] :is(input:not([type="radio"]), select, textarea),
+.log-shell[data-workouts-page="body"] .measurement-group input { border-radius: 7px; font-family: var(--ui); }
+.log-shell[data-workouts-page="editor"] :is(.day-button.active, .mode-option:has(input:checked)),
+.log-shell[data-workouts-page="body"] :is(.metric-btn.active, .unit-btn.active) { border-color: var(--nav-color); }

@@ -22,17 +22,8 @@
 }
 body { font-family: 'DM Sans', sans-serif; font-size: var(--type-body); line-height: 1.5; }
 .container { max-width: 1280px; padding: 24px 32px 64px; }
-header { padding: 4px 0 20px; margin-bottom: 20px; }
-.logo h1 { font-size: var(--type-heading); letter-spacing: 2px; background: none; -webkit-text-fill-color: var(--text-primary); }
-.user-info { font-size: var(--type-meta); }
-.btn, .nav-tab, .coach-primary-link { font-family: 'DM Sans', sans-serif; }
+.btn, .coach-primary-link { font-family: 'DM Sans', sans-serif; }
 .btn, .sync-status { border-radius: 6px; font-size: var(--type-body); }
-.nav-tabs { gap: 8px; margin-bottom: 36px; }
-.nav-tab { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-height: 44px; border: 1px solid var(--coach-border); background: var(--bg-secondary); color: var(--text-primary); font-size: var(--type-body); font-weight: 600; padding: 8px 14px; text-transform: none; text-decoration: none; letter-spacing: 0; border-radius: 8px; }
-.nav-tab.active { color: var(--bg-primary); background: var(--coach); border-color: var(--coach); box-shadow: none; font-weight: 700; }
-.nav-tab:hover { background: var(--bg-tertiary); border-color: var(--coach); }
-.nav-tab:focus-visible { outline: 2px solid var(--coach); outline-offset: 3px; }
-.nav-tab.active:hover { background: #c3f4e5; }
 .coach-page-heading { margin-bottom: 28px; }
 .coach-page-heading h1 { margin: 0; font-family: 'Bebas Neue', sans-serif; font-size: var(--type-display); font-weight: 400; line-height: 1.1; letter-spacing: 1px; }
 .coach-page-subtitle { margin: 6px 0 0; color: var(--text-secondary); font-size: var(--type-body); }
@@ -199,12 +190,6 @@ th { font-size: var(--type-body); color: var(--text-secondary); }
     .side-stat { padding: 12px; }
     .stat-heading { align-items: flex-start; gap: 8px; }
     .container { padding: 16px 16px 40px; }
-    header { gap: 12px; }
-    .header-right { gap: 8px; }
-    .user-info { max-width: 180px; }
-    #userEmail { overflow: hidden; text-overflow: ellipsis; }
-    .nav-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px 28px; padding: 0 16px 8px; }
-    .nav-tab { white-space: nowrap; padding: 8px 12px; }
     .coach-page-heading { margin-bottom: 24px; }
     .coach-prescription { padding: 22px; grid-template-columns: 1fr; gap: 0; }
     .coach-weight { grid-column: 1; grid-row: auto; text-align: left; font-size: var(--type-display); margin: 12px 0 4px; }
@@ -247,4 +232,120 @@ th { font-size: var(--type-body); color: var(--text-secondary); }
     .activity-cell:nth-child(7n + 1) .activity-day::after { left: 0; right: auto; transform: none; }
     .activity-cell:nth-child(7n) .activity-day::after { left: auto; right: 0; transform: none; }
     .activity-cell:nth-child(7n) .activity-month { left: auto; right: 0; }
+}
+
+/* One shared frame for the selected report. */
+.insights {
+    padding: clamp(14px, 2.2vw, 28px);
+    margin: 0 0 36px;
+    scroll-margin-top: 20px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-secondary);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+.insight-heading, .trend-title, .trend-dates, .insight-list > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+.insight-heading { flex-wrap: wrap; }
+.insight-heading label { display: flex; gap: 10px; align-items: center; }
+.insights label, #insightDates, .insight-caption, .trend-dates, .train-legend, .insight-stats span {
+    color: var(--text-secondary);
+    font-size: var(--type-meta);
+}
+.insights button, .insights select {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    font: 600 var(--type-body)/1.35 'DM Sans', system-ui, sans-serif;
+    cursor: pointer;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 8px 12px;
+}
+.insights button:hover, .insights select:hover { border-color: var(--coach); }
+.insights button[aria-pressed="true"] { background: var(--coach); color: var(--bg-primary); }
+.insights select:disabled { opacity: .5; }
+.insights summary, .trend-ranks a {
+    cursor: pointer;
+    color: var(--coach);
+    font-weight: 600;
+    padding: 11px 0;
+}
+#insightViews, .insight-controls, .insight-stats, .insight-pair, .muscle-list, .train-calendar {
+    display: grid;
+    gap: 8px;
+}
+#insightViews { grid-template-columns: repeat(4, minmax(0,1fr)); margin-top: 18px; }
+#insightDates, .insight-caption { margin: 10px 0; line-height: 1.55; }
+.insight-controls {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.insight-controls label { display: grid; min-width: 0; gap: 4px; }
+.insight-controls select { text-overflow: ellipsis; min-width: 0; }
+.insight-stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); margin: 16px 0; }
+.insight-stats > div { padding: 9px 12px; border-left: 2px solid var(--coach-border); }
+.insight-stats strong { display: block; font-size: 1.35rem; color: var(--coach); }
+.insight-pair { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 26px; }
+.insights h3 { font-size: 1.125rem; letter-spacing: 0; font-family: inherit; }
+.trend-track + .trend-track { margin-top: 14px; }
+.trend-title span { color: var(--coach); }
+.trend-plot { display: grid; grid-template-columns: 48px 1fr; color: var(--coach); }
+.trend-track:nth-child(2) .trend-plot { color: var(--warning); }
+.trend-track:nth-child(3) .trend-plot { color: var(--danger); }
+.trend-plot > div { display: flex; flex-direction: column; justify-content: space-between; padding-block: 8px; font-size: .8125rem; }
+.trend-plot svg { width: 100%; min-width: 0; height: clamp(96px, 14vw, 150px); cursor: crosshair; }
+.trend-dates { margin-left: 48px; }
+#insightScrub { display: block; margin-left: 48px; width: calc(100% - 48px); min-height: 42px; accent-color: var(--coach); }
+#insightReading, #insightDay { font-size: .9375rem; color: var(--coach); }
+.trend-ranks { padding: 16px; border-radius: 10px; background: var(--bg-primary); align-self: start; }
+.trend-ranks h3:not(:first-child) { margin-top: 16px; }
+.trend-ranks a { display: block; text-decoration: underline; }
+.trend-ranks button, .muscle-list button {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: center;
+    text-align: left;
+}
+.trend-ranks button { font-size: .9rem; margin-top: 6px; }
+.trend-ranks strong { color: var(--coach); }
+.insight-list > div { padding-block: 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.insight-list > div > strong { color: var(--coach); }
+.insight-pair.muscle-report { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
+.anatomy { display: block; max-width: 340px; margin: auto; width: 100%; }
+.anatomy [data-muscle] { cursor: pointer; }
+.anatomy [data-muscle]:hover { stroke: #fff; }
+.muscle-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); margin-top: 16px; }
+.muscle-list button { font-size: .875rem; padding: 8px; }
+.train-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0; }
+.train-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.train-calendar { grid-template-columns: repeat(var(--columns), minmax(0,1fr)); gap: 5px; max-height: 340px; overflow: auto; padding: 5px; margin-bottom: 10px; }
+.insights .train-day { min-height: 38px; min-width: 0; padding: 0; font-size: .875rem; }
+.insights [data-state="complete"] { background: var(--coach); color: var(--bg-primary); }
+.insights [data-state="partial"] { background: var(--warning); color: var(--bg-primary); }
+.insights [data-state="missed"] { background: #6a3d36; color: #ffe2dd; }
+.insights [data-state="extra"] { background: #366c5a; }
+.insights [data-state="today"] { border: 2px solid var(--coach); }
+.insights [data-state="rest"] { background: var(--border); }
+.insights [data-state="unknown"] { color: var(--text-secondary); background: var(--bg-primary); }
+@media (max-width: 810px) {
+    .insight-pair, .insight-pair.muscle-report { grid-template-columns: minmax(0,1fr); gap: 16px; }
+    .insights .train-day { font-size: .8rem; }
+}
+@media (max-width: 620px) {
+    #insightViews { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #insightViews button { font-size: .875rem; padding-inline: 5px; }
+    .insight-heading h2 { font-size: 1.6rem; }
+    .insight-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .insight-stats > div { padding: 4px 8px; }
+    .insight-stats strong { font-size: 1.1rem; }
+    .train-calendar { grid-template-columns: repeat(min(var(--columns), 7), minmax(0,1fr)); gap: 4px; }
+    .insight-list > div { gap: 6px; font-size: .9rem; }
 }

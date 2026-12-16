@@ -1,3 +1,5 @@
+import { sessionWorkout, workoutMetadata, replaceInPlan, sessionRecap, formatClock } from './workout-session.js';
+import { sessionView } from './session-view.js';
 import { loadSeasonLogs, withSeasonLog, withoutSeasonLog } from './workout-history.js';
 import {
     DateFormats, formatDate, formatDateFull, getLocalDateKey, lbsToKg, kgToLbs,
@@ -7,6 +9,7 @@ import {
     generateSetHTML, generateExerciseHTML, generateLogEntryHTML, buildPrRecapChart
 } from './workout-logic.js';
 import { commitWorkout, createDraftStore } from './workout-storage.js';
+import { offlineControls } from './offline.js';
 
 const CONFIG = {
     RECENT_LOGS_LIMIT: 5,
@@ -134,6 +137,7 @@ function findSeasonLog(logId) {
 }
 
 const coach = window.WorkoutCoach.create({
+    useLiftGuides: true,
     getProgressionPlan: () => progressionPlanData,
     getWorkoutLogs: () => getSeasonWorkoutLogs(),
     getExerciseData: exerciseId => getExercise(exerciseId),
@@ -177,7 +181,7 @@ function exerciseMetrics(key) {
         const reps = Number.parseInt(row?.reps, 10);
         const weight = Number.parseFloat(row?.weight);
         if (Number.isFinite(reps * weight) && reps > 0 && weight > 0) volumeLbs += reps * weight;
-        if (!(row?.isWarmup ?? (i === 0 && !key.startsWith('bonus_')))) {
+        if (!(row?.isWarmup ?? (i === 0 && currentSetCounts[key] > 1 && !key.startsWith('bonus_')))) {
             workingSets.push({ reps, weight: lbsToKg(weight), isWarmup: false });
         }
     }
@@ -402,7 +406,8 @@ async function loadExerciseData() {
 
 async function loadTrainingPlan() {
     try {
-        trainingPlanData = await loadUserConfig('trainingPlan', 'training-plan.json');
+        const cached = window.navigator.onLine === false && readCachedUserConfig('trainingPlan');
+        trainingPlanData = cached?.data || await loadUserConfig('trainingPlan', 'training-plan.json');
         return true;
     } catch (error) {
         console.error('Failed to load training plan config:', error);
@@ -412,7 +417,8 @@ async function loadTrainingPlan() {
 
 async function loadProgressionPlan() {
     try {
-        progressionPlanData = await loadUserConfig('progressionPlan', 'progression-plan.json');
+        const cached = window.navigator.onLine === false && readCachedUserConfig('progressionPlan');
+        progressionPlanData = cached?.data || await loadUserConfig('progressionPlan', 'progression-plan.json');
         return true;
     } catch (error) {
         console.error('Failed to load progression plan config:', error);
@@ -424,7 +430,7 @@ async function loadProgressionPlan() {
 async function loadActiveSeason() {
     const cached = readCachedUserConfig('activeSeason');
     const cachedSeason = WorkoutDate.normalizeActiveSeason(cached?.data);
-    if (cached?.isFresh && cachedSeason) {
+    if (cachedSeason && (cached.isFresh || window.navigator.onLine === false)) {
         activeSeason = cachedSeason;
         activeSeasonStatus = 'loaded';
         return true;
@@ -543,16 +549,18 @@ function getWorkoutDayBadge(dayIndex) {
 let resumedDraft = null;
 let unscheduledDrafts = [];
 
+let session = {};
+
 function getCurrentWorkout() {
-    return resumedDraft?.workout || getWorkoutData(currentWorkoutDay);
+    return sessionWorkout(resumedDraft?.workout || getWorkoutData(currentWorkoutDay), session);
 }
 
-function getScheduledDraftKey(day) {
-    const schedule = trainingPlanData.schedule || [];
-    const workout = getWorkoutData(day);
+function getScheduledDraftKey(day, plan = trainingPlanData) {
+    const schedule = plan.schedule || [];
+    const workout = plan === trainingPlanData ? getWorkoutData(day) : workoutForDay(plan, day);
     const occurrence = schedule.slice(0, day).filter(name => name === workout.name).length;
     const ids = workout.exercises.map(ex => ex.exerciseId).sort();
-    return JSON.stringify([trainingPlanData.cycleLengthDays ? 'rolling' : 'weekly',
+    return JSON.stringify([plan.cycleLengthDays ? 'rolling' : 'weekly',
         workout.name ?? day, occurrence, ids]);
 }
 
@@ -621,12 +629,18 @@ async function saveToFirebase(log, options) {
     return withFirebaseErrorHandling(async () => {
         if (!window.currentUser) return false;
         WorkoutDate.assertNotFuture(log.date);
+        if (window.workoutOffline?.isPending(log.id) || window.navigator?.onLine === false) {
+            showNotification('SYNC REQUIRED', 'Wait for the workout to sync before editing it.');
+            return false;
+        }
         await commitWorkout(window, log, options);
+        await window.workoutOffline?.backup(log);
     }, 'save');
 }
 
 async function saveWorkoutLog(log, refresh = true) {
-    if (!await saveToFirebase(log)) return false;
+    if (!await withFirebaseErrorHandling(() => window.workoutOffline.submit(log), 'save workout')) return false;
+    if (window.workoutOffline.isPending(log.id) && findSeasonLog(log.id)) return true;
     recordHistoryLogs = withSeasonLog(recordHistoryLogs, log, activeSeason?.startDate);
     if (refresh) refreshUI();
     return true;
@@ -635,7 +649,12 @@ async function saveWorkoutLog(log, refresh = true) {
 async function deleteFromFirebase(log) {
     return withFirebaseErrorHandling(async () => {
         if (!window.currentUser) return false;
+        if (window.workoutOffline?.isPending(log.id) || window.navigator?.onLine === false) {
+            showNotification('SYNC REQUIRED', 'Wait for the workout to sync before deleting it.');
+            return false;
+        }
         await commitWorkout(window, log, { remove: true });
+        await window.workoutOffline?.backup(log, true);
     }, 'delete');
 }
 
@@ -643,6 +662,13 @@ function updateSyncStatus(status) {
     const el = document.getElementById('syncStatus');
     const icon = document.getElementById('syncIcon');
     const text = document.getElementById('syncText');
+    const pending = window.workoutOffline?.count();
+    if (status === 'synced' && (pending || !navigator.onLine || window.workoutHistoryStatus?.cached)) {
+        el.className = 'sync-status syncing';
+        icon.textContent = '↻';
+        text.textContent = pending ? `${pending} pending` : 'Offline';
+        return;
+    }
     el.className = 'sync-status ' + status;
     if (status === 'synced') { icon.textContent = '✓'; text.textContent = 'Synced'; }
     else if (status === 'syncing') { icon.textContent = '↻'; text.textContent = 'Syncing...'; }
@@ -658,13 +684,15 @@ function getProgressStorageKey() {
 
 const drafts = createDraftStore({
     getStorage: () => localStorage, getProgressStorageKey,
+    onStorageError: failed => window.workoutOffline?.draftError(failed),
     getPlan: () => trainingPlanData, getWorkoutData, getScheduledDraftKey
 });
 const { getUnscheduledDrafts, getStoredDraft, clearWorkoutProgress } = drafts;
 
 function saveWorkoutProgress() {
-    drafts.save(getWorkoutProgressDayKey(), {
-        workoutDay: currentWorkoutDay, workout: getCurrentWorkout(),
+    session.sessionId ||= crypto.randomUUID();
+    return drafts.save(getWorkoutProgressDayKey(), {
+        workoutDay: currentWorkoutDay, workout: resumedDraft?.workout || getWorkoutData(currentWorkoutDay), session,
         exerciseData: currentExerciseData, setCounts: currentSetCounts, extraCreditExerciseIds,
         completedExercises: completedExerciseState, prResults: exercisePrResults
     });
@@ -673,6 +701,7 @@ function saveWorkoutProgress() {
 function loadWorkoutProgress() {
     const draft = drafts.load(getWorkoutProgressDayKey(), currentWorkoutDay);
     if (!draft) return false;
+    session = draft.session || {};
     currentExerciseData = draft.exerciseData;
     currentSetCounts = draft.setCounts;
     extraCreditExerciseIds = draft.extraCreditExerciseIds;
@@ -680,6 +709,70 @@ function loadWorkoutProgress() {
     exercisePrResults = draft.prResults;
     return true;
 }
+
+const live = sessionView({
+    read: () => ({
+        day: currentWorkoutDay, workout: getCurrentWorkout(), state: session,
+        data: currentExerciseData, counts: currentSetCounts, completed: completedExerciseState,
+        bonus: extraCreditExerciseIds, resumed: !!resumedDraft, catalog: exercisesData,
+        saving: isSaving, recent: getCoachSeason().latestByExercise
+    }),
+    save: saveWorkoutProgress, render: renderExercises, finishLift: toggleExerciseDone,
+    finishWorkout: completeWorkout, notify: showNotification, open: openModal, close: closeModal,
+    swap: swapExercise
+});
+
+function sessionLogFields(workout) {
+    return workoutMetadata(session, workout);
+}
+
+async function swapExercise(ex, replacement, permanent) {
+    const workout = getCurrentWorkout();
+    const original = ex.originalId || ex.exerciseId;
+    const oldKey = getWorkoutProgressDayKey();
+    const snapshot = getStoredDraft(oldKey);
+    const oldRow = currentWorkoutDay + '_' + ex.exerciseId;
+    if (isSaving || !exercisesData[replacement]?.name ||
+        workout.exercises.some(row => row.exerciseId === replacement) ||
+        extraCreditExerciseIds.includes(replacement) || !workout.exercises.some(row => row.exerciseId === ex.exerciseId) ||
+        Object.values(currentExerciseData[oldRow] || {}).some(row => row.reps || row.weight)) {
+        throw new Error('This lift has changed. Reopen the list of alternatives.');
+    }
+    if (permanent) {
+        if (resumedDraft || !navigator.onLine) throw new Error('Connect to update a scheduled plan, or swap for this workout only.');
+        const ref = window.getUserConfigDocRef('trainingPlan');
+        const loaded = trainingPlanData;
+        isSaving = true;
+        try {
+            const plan = await window.firebaseRunTransaction(window.firebaseDb, async tx => {
+                const snap = await tx.get(ref);
+                const next = replaceInPlan(snap.data(), loaded, workout.name, original, replacement, new Date().toISOString());
+                if (getStoredDraft(getScheduledDraftKey(currentWorkoutDay, next))) {
+                    throw new Error('An unfinished workout already uses this plan. Use a session-only swap to keep both drafts.');
+                }
+                tx.set(ref, next);
+                return next;
+            });
+            trainingPlanData = plan;
+            writeCachedUserConfig('trainingPlan', plan);
+            renderPlanView();
+            updateStats();
+        } finally { isSaving = false; }
+    }
+    session.swaps ||= {};
+    if (permanent || original === replacement) delete session.swaps[original];
+    else session.swaps[original] = replacement;
+    session.order = workout.exercises.map(row => row.exerciseId === ex.exerciseId ? replacement : row.exerciseId);
+    if (session.active === ex.exerciseId) session.active = replacement;
+    delete currentExerciseData[oldRow];
+    delete currentSetCounts[oldRow];
+    const saved = saveWorkoutProgress();
+    if (saved && oldKey !== getWorkoutProgressDayKey()) {
+        clearWorkoutProgress(oldKey, snapshot);
+    }
+    renderExercises();
+}
+
 
 function downloadCSV(csv, filename) {
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -708,6 +801,12 @@ function exportSingleWorkout(log) {
  * Called once in init()
  */
 function setupEventHandlers() {
+    live.bind();
+    coach.bindGuideSettings(document, () => {
+        cachedCoachSeason = null;
+        renderExercises();
+        updateStats();
+    });
     // Global click handler with delegation
     document.addEventListener('click', async (e) => {
         // Modal overlay close
@@ -720,7 +819,7 @@ function setupEventHandlers() {
         const doneButton = e.target.closest('[data-action="toggle-exercise-done"]');
         if (doneButton) {
             e.preventDefault();
-            toggleExerciseDone(doneButton.dataset.exerciseKey, doneButton.dataset.exerciseId);
+            live.toggleLift(doneButton.dataset.exerciseId);
             return;
         }
 
@@ -876,7 +975,10 @@ function setupEventHandlers() {
         if (!target.classList.contains('set-input')) return;
         const { mode, exIdx, setIdx, type } = target.dataset;
         if (mode === 'edit') updateEditExerciseData(Number(exIdx), Number(setIdx), type, target.value);
-        else if (mode === 'workout' || mode === 'manual') updateExerciseData(target);
+        else if (mode === 'workout' || mode === 'manual') {
+            if (mode === 'workout' && target.value) live.startEntry();
+            updateExerciseData(target);
+        }
     });
 
     // Auto-select text on focus
@@ -922,6 +1024,7 @@ async function init() {
         updateStats();
         setupTabs();
         setupEventHandlers();
+        window.workoutOffline?.start();
 
         if (activeSeasonStatus === 'missing') {
             openSeasonModal();
@@ -951,6 +1054,7 @@ function setTodaysWorkout() {
 
 function updateWorkoutDisplay(clearProgress = false) {
     if (clearProgress) {
+        session = {};
         currentExerciseData = {};
         currentSetCounts = {};
         completedExerciseState = {};
@@ -959,11 +1063,9 @@ function updateWorkoutDisplay(clearProgress = false) {
         loadWorkoutProgress();
     }
     const workout = getCurrentWorkout();
-    const isRest = workout.exercises.length === 0;
     document.getElementById('workoutDayBadge').textContent = resumedDraft ? 'IN PROGRESS' : getWorkoutDayBadge(currentWorkoutDay);
     document.getElementById('workoutName').textContent = workout.name;
-    const totalSets = workout.exercises.reduce((sum, ex) => sum + (ex.sets || 0), 0);
-    document.getElementById('workoutMeta').textContent = isRest ? workout.subtitle : `${workout.subtitle} • ${totalSets} Sets Total`;
+    document.getElementById('workoutMeta').textContent = workout.subtitle;
     renderExercises();
 }
 
@@ -976,6 +1078,7 @@ function renderExercises() {
     if (isRest) {
         container.innerHTML = `<div class="rest-day-message"><div class="rest-day-icon">🧘</div><h2 class="rest-day-title">REST & RECOVER</h2><p class="rest-day-subtitle">Complete rest or light activity. Your muscles grow during recovery!</p></div>`;
         renderExtraCredit(workout);
+        live.sync();
         return;
     }
 
@@ -983,14 +1086,16 @@ function renderExercises() {
     renderExtraCredit(workout);
     Object.keys(activeProgressionTargets).forEach(key => checkExerciseCompletion(key));
     Object.keys(completedExerciseState).forEach(applyExerciseDoneVisualState);
+    live.sync();
 }
 
 function renderWorkoutExercise(ex, isOptional = false) {
     const exercise = getExerciseForUI(ex.exerciseId);
     const exerciseKey = `${isOptional ? 'bonus_' : ''}${currentWorkoutDay}_${ex.exerciseId}`;
     const season = getCoachSeason();
+    const guide = isOptional ? null : coach.getLiftGuide(ex.exerciseId, ex, season);
     const lastSessionSets = season.latestByExercise.get(ex.exerciseId)?.sets;
-    const progressionTarget = isOptional ? null : coach.getProgressionTarget(ex.exerciseId, ex.reps, ex, season);
+    const progressionTarget = guide?.target;
     if (progressionTarget) {
         activeProgressionTargets[exerciseKey] = progressionTarget;
     }
@@ -1002,22 +1107,26 @@ function renderWorkoutExercise(ex, isOptional = false) {
 
     const numSets = currentSetCounts[exerciseKey];
     const { volumeLbs } = exerciseMetrics(exerciseKey);
+    let workingIndex = 0;
     const setsHtml = Array.from({ length: numSets }, (_, i) => {
         const savedData = currentExerciseData[exerciseKey]?.[i] || {};
-        const prevSet = (lastSessionSets && lastSessionSets[i]) ? lastSessionSets[i] : null;
+        const prevSet = lastSessionSets?.[i];
+        const isWarmup = savedData.isWarmup ?? (!isOptional && numSets > 1 && i === 0);
+        const targetReps = isWarmup ? null : guide?.reps[workingIndex++];
 
         return generateSetHTML({
             key: exerciseKey,
+            exerciseId: ex.exerciseId,
             setIdx: i,
             reps: savedData.reps,
             weight: savedData.weight,
-            isWarmup: savedData.isWarmup !== undefined ? savedData.isWarmup : (!isOptional && i === 0),
+            isWarmup,
             isEdit: false,
             isOptional,
             prevReps: prevSet ? prevSet.reps : null,
-            prevWeight: (prevSet && prevSet.weight > 0) ? displayWeight(prevSet.weight) : null,
-            targetReps: progressionTarget?.repRange.label ?? (isOptional ? ex.reps : null),
-            targetWeight: progressionTarget ? progressionTarget.targetWeightDisplay : null,
+            prevWeight: (prevSet && prevSet.weight > 0) ? Math.round(kgToLbs(prevSet.weight) * 10) / 10 : null,
+            targetReps: targetReps ?? progressionTarget?.repRange.label ?? ex.reps,
+            targetWeight: guide?.targetLbs,
             hasProgressionTarget: !!progressionTarget
         });
     }).join('');
@@ -1026,6 +1135,7 @@ function renderWorkoutExercise(ex, isOptional = false) {
         isEdit: false,
         isOptional,
         volumeLbs,
+        guideHtml: guide ? coach.renderLiftGuide(guide) : '',
         hasProgressionTarget: !!progressionTarget,
         isDone: !!completedExerciseState[exerciseKey],
         isPR: !!exercisePrResults[exerciseKey]?.isPR
@@ -1138,7 +1248,7 @@ function updateExerciseData(input) {
 
     // Initialize structures
     if (!currentExerciseData[key]) currentExerciseData[key] = {};
-    if (!currentExerciseData[key][idx]) currentExerciseData[key][idx] = { isWarmup: idx === 0 && input.dataset.optional !== 'true' };
+    if (!currentExerciseData[key][idx]) currentExerciseData[key][idx] = { isWarmup: idx === 0 && currentSetCounts[key] > 1 && input.dataset.optional !== 'true' };
 
     // Save sanitized value
     currentExerciseData[key][idx][type] = validation.sanitizedValue;
@@ -1151,27 +1261,31 @@ function updateExerciseData(input) {
 }
 
 function toggleWarmup(btn) {
-    const mode = btn.dataset.mode;
-    const key = btn.dataset.exercise, idx = parseInt(btn.dataset.set);
+    const { mode, exercise: key, set: idx } = btn.dataset;
+    const rows = mode === 'manual' ? manualLogData : currentExerciseData;
+    const on = btn.classList.toggle('active');
+    btn.setAttribute('aria-pressed', String(on));
+    rows[key] ??= {};
+    rows[key][idx] ??= {};
+    rows[key][idx].isWarmup = on;
+    if (mode === 'manual') return;
 
-    if (mode === 'manual') {
-        if (!manualLogData[key]) manualLogData[key] = {};
-        if (!manualLogData[key][idx]) manualLogData[key][idx] = {};
-        btn.classList.toggle('active');
-        const on = btn.classList.contains('active');
-        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-        manualLogData[key][idx].isWarmup = on;
-        return;
+    saveWorkoutProgress();
+    const target = activeProgressionTargets[key];
+    if (!key.startsWith('bonus_')) {
+        const ex = getCurrentWorkout().exercises.find(e => key === currentWorkoutDay + '_' + e.exerciseId);
+        const guide = ex && coach.getLiftGuide(ex.exerciseId, ex, getCoachSeason());
+        const card = document.getElementById('exercise-' + key);
+        let work = 0;
+        card.querySelectorAll('.set-input-group').forEach(row => {
+            const warm = row.querySelector('.warmup-btn').classList.contains('active');
+            const hint = !warm && guide?.reps[work++];
+            row.querySelector('[data-type="reps"]').placeholder = hint || target?.repRange.label || ex?.reps || '–';
+        });
+        const weight = btn.parentElement.querySelector('[data-type="weight"]');
+        if (weight.dataset.work) weight.placeholder = on ? weight.dataset.warmup : weight.dataset.work;
     }
-
-    if (!currentExerciseData[key]) currentExerciseData[key] = {};
-    if (!currentExerciseData[key][idx]) currentExerciseData[key][idx] = {};
-    btn.classList.toggle('active');
-    const on = btn.classList.contains('active');
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    currentExerciseData[key][idx].isWarmup = on;
     checkExerciseCompletion(key);
-    saveWorkoutProgress(); // Save to localStorage
 }
 
 function addSet(exerciseKey) {
@@ -1419,7 +1533,7 @@ function checkExerciseCompletion(key, workingSets = collectCurrentExerciseWorkin
     }
     const status = document.getElementById(`coach-status-${key}`);
     if (status) {
-        const label = evaluation.progressEarned ? 'Increase earned for next session'
+        const label = evaluation.progressEarned ? (target.usesEstimatedMax ? 'New estimated strength best' : 'Increase earned for next session')
             : evaluation.planComplete ? 'Session target met'
             : evaluation.loggedSets > 0 ? `${evaluation.loggedSets} of ${evaluation.requiredSets} valid working sets. ${evaluation.statusLabel}.` : '';
         if (status.textContent !== label) status.textContent = label;
@@ -1475,14 +1589,25 @@ function buildWorkoutPrRecap(log) {
 }
 
 function renderWorkoutPrRecap(log, recapItems) {
-    if (!Array.isArray(recapItems) || recapItems.length === 0) return;
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const next = getWorkoutData(WorkoutDate.getScheduleDayIndex(trainingPlanData, tomorrow));
+    const season = getCoachSeason();
+    const pending = window.workoutOffline?.isPending(log.id);
+    document.getElementById('recapSaved').textContent = pending ? 'Saved on device · Pending sync' : 'Workout saved';
+    document.getElementById('sessionRecap').innerHTML = sessionRecap(log, getSeasonWorkoutLogs(),
+        'Tomorrow · ' + next.name, id => {
+            const plan = log.plannedExercises?.find(ex => ex.exerciseId === id);
+            return plan ? coach.getLiftGuide(id, plan, season).today : '';
+        }, exercisesData, window.WorkoutStrength);
 
     const content = document.getElementById('prRecapContent');
     const subtitle = document.getElementById('prRecapSubtitle');
     const footnote = document.getElementById('prRecapFootnote');
     const usesFallback = recapItems.some(item => item.result.current?.usedFallback);
 
-    subtitle.textContent = `${log.workoutName} produced ${recapItems.length} season PR${recapItems.length === 1 ? '' : 's'}.`;
+    subtitle.textContent = recapItems.length
+        ? `${log.workoutName} · ${recapItems.length} season PR${recapItems.length === 1 ? '' : 's'}` : log.workoutName;
     content.innerHTML = recapItems.map((item, itemIndex) => {
         const { result } = item;
         const current = result.current;
@@ -1570,6 +1695,8 @@ async function saveWorkoutData(exercises) {
         const submittedDraft = getStoredDraft(submittedKey);
         const logId = generateLogId();
         const log = { id: logId, date: new Date().toISOString(), workoutDay: currentWorkoutDay, workoutName: workout.name, exercises, weightUnit: 'kg', seasonId: activeSeason?.id || null };
+        Object.assign(log, sessionLogFields(workout));
+        if (/^[a-zA-Z0-9_-]{8,100}$/.test(log.sessionId || '')) log.id = `session-${log.sessionId}`;
         // Compare with the pre-save season history. After a successful upsert,
         // this workout becomes part of its own historical comparison set.
         const prRecap = buildWorkoutPrRecap(log);
@@ -1577,7 +1704,8 @@ async function saveWorkoutData(exercises) {
         const success = await saveWorkoutLog(log, false);
 
         if (success) {
-            showButtonSuccess(btn);
+            const pending = window.workoutOffline?.isPending(log.id);
+            showButtonSuccess(btn, pending ? 'SAVED ON DEVICE' : 'WORKOUT SAVED!', 2000, null, false);
             clearWorkoutProgress(submittedKey, submittedDraft);
             if (getWorkoutProgressDayKey() === submittedKey) {
                 // Replace the submitted inputs before re-enabling interaction.
@@ -1585,10 +1713,10 @@ async function saveWorkoutData(exercises) {
                 else updateWorkoutDisplay(true);
             }
             refreshUI(['logs', 'stats']);
-            if (prRecap.length > 0) renderWorkoutPrRecap(log, prRecap);
+            renderWorkoutPrRecap(log, prRecap);
         } else {
             if (btn) btn.disabled = false;
-            showNotification('SAVE ERROR', 'There was a problem saving your workout to Firebase. Please check your connection and try again.');
+            showNotification('SAVE ERROR', 'Your workout is still open. Check your connection and device storage, then try again.');
         }
         return success ? log : null;
     } finally {
@@ -2097,7 +2225,10 @@ function viewLogDetail(id) {
             </div>`;
     });
     document.getElementById('modalExerciseName').textContent = log.workoutName;
-    document.getElementById('modalExerciseDetails').innerHTML = html;
+    const info = [log.durationSeconds != null && formatClock(log.durationSeconds),
+        log.effort && 'Effort ' + Number(log.effort) + '/10', log.notes].filter(Boolean);
+    document.getElementById('modalExerciseDetails').innerHTML =
+        (info.length ? `<p class="session-note">${escapeHtml(info.join(' · '))}</p>` : '') + html;
     // Store the log ID for the Edit button and show it
     const modal = document.getElementById('exerciseModal');
     modal.dataset.logId = id;
@@ -2129,7 +2260,7 @@ function showTrainingPlanModal(exerciseKey) {
     const exercise = getExerciseForUI(target.exerciseId);
     const baseline = target.baselineSession;
     const current = target.recentSession;
-    const weightLabel = kg => kg === 0 && target.coachConfig.allowZeroWeight ? 'Bodyweight' : formatWeightLbs(kg);
+    const weightLabel = kg => kg === 0 && target.coachConfig.allowZeroWeight ? 'Bodyweight' : target.guideSettings?.step ? coach.formatGuideWeight(kg) : formatWeightLbs(kg);
     const hasWeight = Number.isFinite(target.targetWeightKg);
     const prescription = target.action === 'setup' ? 'Set a rep range'
         : hasWeight ? weightLabel(target.targetWeightKg) : 'Choose a starting weight';
@@ -2180,7 +2311,7 @@ function showTrainingPlanModal(exerciseKey) {
     const milestoneWeight = Number.isFinite(shownWeight) ? weightLabel(shownWeight) : prescription;
     const canAddLoad = target.targetWeightKg > 0 && target.stepKg > 0;
     const nextEstimateWeight = target.usesEstimatedMax && milestoneEvaluation.bestEstimate
-        ? coach.getEstimatedTargetWeightKg(Math.max(target.referenceEstimatedMaxKg, milestoneEvaluation.bestEstimate.estimatedMaxKg), target.repRange.max, target.exerciseId) : null;
+        ? coach.getNextLoadKg(Math.max(target.referenceEstimatedMaxKg, milestoneEvaluation.bestEstimate.estimatedMaxKg), target, shownSets) : null;
     const nextWeight = target.usesEstimatedMax
         ? weightLabel(nextEstimateWeight ?? target.targetWeightKg)
         : canAddLoad ? weightLabel((Number.isFinite(shownWeight) ? shownWeight : target.targetWeightKg) + target.stepKg) : null;
@@ -2281,8 +2412,9 @@ function showExerciseHistory(exerciseId) {
 
 function updateStats() {
     const todaysWorkout = getWorkoutData(WorkoutDate.getScheduleDayIndex(trainingPlanData));
+    const season = getCoachSeason();
     const snapshot = coach.getSeasonSnapshot({
-        season: getCoachSeason(),
+        season,
         plannedExercises: todaysWorkout?.exercises || [],
         prWindowDays: 14,
         activityWindowDays: 7
@@ -2299,34 +2431,41 @@ function updateStats() {
         : 'Log any workout to activate the streak.';
 
     const opportunity = snapshot.workoutAdvice[0];
-    document.getElementById('coachFocusValue').textContent = opportunity?.name || 'RECOVERY DAY';
-    document.getElementById('coachFocusDetail').textContent = opportunity ? `${opportunity.actionLabel}. ${opportunity.reason}` : 'No lift is scheduled today.';
+    // The weighted snapshot omits rep-only lifts. They still have a daily goal.
+    const repLift = !opportunity && todaysWorkout?.exercises[0];
+    document.getElementById('coachFocusValue').textContent = opportunity?.name ||
+        (repLift ? getExerciseForUI(repLift.exerciseId).name : 'RECOVERY DAY');
+    document.getElementById('coachFocusDetail').textContent = opportunity ? `${opportunity.actionLabel}. ${opportunity.reason}`
+        : repLift ? coach.getLiftGuide(repLift.exerciseId, repLift, season).today : 'No lift is scheduled today.';
 }
 
 function renderPlanView() {
     const container = document.getElementById('planDays');
-    container.innerHTML = (trainingPlanData.schedule || []).map((_, idx) => {
-        const workout = getWorkoutData(idx);
+    const days = (trainingPlanData.schedule || []).map((_, idx) => getWorkoutData(idx));
+    const sets = days.flatMap(day => day.exercises).reduce((sum, ex) => sum + Number(ex.sets), 0);
+    document.getElementById('planTitle').textContent = trainingPlanData.name || 'Training plan';
+    document.getElementById('planSummary').textContent = `${days.length} days · ${days.filter(d => d.exercises.length).length} workouts · ${sets} planned sets`;
+    container.innerHTML = days.map((workout, idx) => {
         const isRest = workout.exercises.length === 0;
         const label = trainingPlanData.cycleLengthDays
             ? `Cycle Day ${idx + 1}`
             : `${dayNames[idx]}${isRest ? ' (Off)' : ''}`;
         return `
         <div class="plan-day" id="plan-${idx}">
-            <div class="plan-day-header" onclick="togglePlanDay('${idx}')">
+            <button class="plan-day-header" aria-expanded="false" onclick="togglePlanDay('${idx}')">
                 <div>
                     <div class="plan-day-title">${isRest ? 'REST DAY' : `DAY ${getWorkoutDayNumber(idx)} - ${escapeHtml(workout.name)}`}</div>
                     <div class="plan-day-subtitle">${escapeHtml(label)} • ${escapeHtml(workout.subtitle)}</div>
                 </div>
-                <span class="toggle-arrow">▼</span>
-            </div>
+                <span class="toggle-arrow">▾</span>
+            </button>
             <div class="plan-day-exercises">
                 ${isRest ? '<p class="text-muted m-t-12">Complete rest or light activity</p>' : workout.exercises.map(ex => {
             const exercise = getExerciseForUI(ex.exerciseId);
             return `
                     <div class="plan-exercise">
                         <div class="plan-exercise-row">
-                            <span class="cursor-pointer text-bold exercise-name-col" onclick="showInstructions('${escapeInlineJsString(exercise.id)}')">${escapeHtml(exercise.name)}</span>
+                            <button class="cursor-pointer text-bold exercise-name-col" onclick="showInstructions('${escapeInlineJsString(exercise.id)}')">${escapeHtml(exercise.name)}</button>
                             <span class="text-accent exercise-stats-col">${escapeHtml(ex.sets)} × ${escapeHtml(ex.reps)}</span>
                         </div>
                     </div>`;
@@ -2336,18 +2475,21 @@ function renderPlanView() {
     }).join('');
 }
 
-function togglePlanDay(day) { document.getElementById(`plan-${day}`).classList.toggle('expanded'); }
+function togglePlanDay(day) {
+    const panel = document.getElementById(`plan-${day}`);
+    panel.querySelector('button').setAttribute('aria-expanded', String(panel.classList.toggle('expanded')));
+}
 
 let renderedLibrary;
 function renderLibrary() {
     const index = getExerciseIndex();
-    const term = document.getElementById('librarySearch').value.toLowerCase();
+    const term = document.getElementById('librarySearch').value.trim().toLowerCase();
     if (renderedLibrary?.catalog === exercisesData && renderedLibrary.filter === activeFilter) {
         if (renderedLibrary.term === term) return;
     } else {
         document.getElementById('muscleFilter').innerHTML = `
-            <span class="filter-chip ${!activeFilter ? 'active' : ''}" onclick="filterLibrary(null)">All</span>
-            ${index.categories.map(cat => `<span class="filter-chip ${activeFilter === cat ? 'active' : ''}" onclick="filterLibrary('${escapeInlineJsString(cat)}')">${escapeHtml(cat)}</span>`).join('')}`;
+            <button aria-pressed="${!activeFilter}" class="filter-chip ${!activeFilter ? 'active' : ''}" onclick="filterLibrary(null)">All</button>
+            ${index.categories.map(cat => `<button aria-pressed="${activeFilter === cat}" class="filter-chip ${activeFilter === cat ? 'active' : ''}" onclick="filterLibrary('${escapeInlineJsString(cat)}')">${escapeHtml(cat)}</button>`).join('')}`;
     }
     renderedLibrary = { catalog: exercisesData, filter: activeFilter, term };
     const filtered = index.entries.filter(row =>
@@ -2355,12 +2497,15 @@ function renderLibrary() {
         (row.name.includes(term) || row.muscles.some(muscle => muscle.includes(term)))
     );
 
+    document.getElementById('libraryResults').textContent = filtered.length
+        ? `${filtered.length} exercise${filtered.length === 1 ? '' : 's'}`
+        : 'No matching exercises. Change your search or select All.';
     document.getElementById('libraryGrid').innerHTML = filtered.map(({ id, data: ex }) => `
-        <div class="library-exercise" onclick="showExerciseInfo('${escapeInlineJsString(id)}')">
+        <button class="library-exercise" onclick="showExerciseInfo('${escapeInlineJsString(id)}')">
             <h4 class="library-exercise-name">${escapeHtml(ex.name)}</h4>
             <p class="library-exercise-muscles">${escapeHtml(ex.muscles.join(' • '))}</p>
             <span class="library-exercise-category">${escapeHtml(ex.category)}</span>
-        </div>`).join('');
+        </button>`).join('');
 }
 
 function filterLibrary(category) { activeFilter = category; renderLibrary(); }
@@ -2387,21 +2532,26 @@ function switchWorkout() {
     document.getElementById('daySelector').innerHTML = choices.map((workout, idx) => {
         const draft = unscheduledDrafts[idx - days.length];
         const isRest = workout.exercises.length === 0;
-        const label = draft ? 'IN PROGRESS' : trainingPlanData.cycleLengthDays
+        const saved = !draft && getStoredDraft(getScheduledDraftKey(idx));
+        const label = draft || saved ? 'IN PROGRESS' : trainingPlanData.cycleLengthDays
             ? (isRest ? '' : `LIFT ${getWorkoutDayNumber(idx)}`)
             : `${dayNames[idx]} - ${isRest ? 'Rest' : `Day ${getWorkoutDayNumber(idx)}`}`;
         const isCurrent = draft ? resumedDraft?.key === draft.key : !resumedDraft && idx === currentWorkoutDay;
         return `
-        <div class="day-selector-item ${isCurrent ? 'active' : ''}" onclick="selectWorkoutDay(${idx})">
+        <button class="day-selector-item ${isCurrent ? 'active' : ''}" onclick="selectWorkoutDay(${idx})">
             <div class="exercise-name text-lg">${escapeHtml(workout.name)}</div>
             ${label ? `<div class="text-muted-xs">${escapeHtml(label)}</div>` : ''}
-        </div>`;
+        </button>`;
     }).join('');
     openModal('switchModal');
 }
 
 function selectWorkoutDay(day) {
     if (isSaving) return;
+    if (session.startedAt && !session.pausedAt && (resumedDraft || day !== currentWorkoutDay)) {
+        session.pausedAt = Date.now();
+        saveWorkoutProgress();
+    }
     resumedDraft = unscheduledDrafts[day - trainingPlanData.schedule.length] || null;
     currentWorkoutDay = resumedDraft?.day ?? day;
     updateWorkoutDisplay(true);
@@ -2420,38 +2570,42 @@ function toggleStatsDashboard() {
 }
 
 function setupTabs() {
-    document.querySelectorAll('.nav-tab[data-tab]').forEach(tab => {
+    const tabs = Array.from(document.querySelectorAll('.nav-tab[data-tab]'));
+    function showTab(tab) {
+        for (const item of tabs) {
+            item.classList.toggle('active', item === tab);
+            if (item === tab) item.setAttribute('aria-current', 'page');
+            else item.removeAttribute('aria-current');
+            document.getElementById(`${item.dataset.tab}Tab`).style.display = item === tab ? 'block' : 'none';
+        }
+        if (tab.dataset.tab === 'library') renderLibrary();
+        if (tab.dataset.tab === 'history') renderFullHistory();
+        live.sync();
+    }
+    function followHash() {
+        const name = window.location.hash.slice(1);
+        showTab(tabs.find(tab => tab.dataset.tab === name) || tabs[0]);
+    }
+    for (const tab of tabs) {
         tab.addEventListener('click', () => {
-            const tabName = tab.dataset.tab;
-            if (tabName === 'workout') {
+            const name = tab.dataset.tab;
+            if (name === 'workout' && tab.classList.contains('active')) {
                 if (isSaving) return;
                 updateCurrentDate();
-                const todaysDay = WorkoutDate.getScheduleDayIndex(trainingPlanData);
-                const workoutTab = document.getElementById('workoutTab');
-                const isWorkoutTabVisible = workoutTab.style.display !== 'none';
-                const isShowingToday = !resumedDraft && currentWorkoutDay === todaysDay;
-                if (isWorkoutTabVisible && isShowingToday) {
-                    document.getElementById('workoutCard').scrollIntoView({ behavior: 'smooth' });
-                    return;
+                if (resumedDraft || currentWorkoutDay !== WorkoutDate.getScheduleDayIndex(trainingPlanData)) {
+                    setTodaysWorkout();
+                    updateStats();
                 }
-                // Switch to today's workout if not showing it
-                setTodaysWorkout();
-                updateStats();
+                document.getElementById('workoutCard').scrollIntoView();
+                return;
             }
-            document.querySelectorAll('.nav-tab[data-tab]').forEach(t => t.classList.remove('active'));
-            tab.classList.add('active');
-            document.querySelectorAll('.tab-content').forEach(tc => tc.style.display = 'none');
-            if (tabName === 'workout') document.getElementById('workoutTab').style.display = 'block';
-            else if (tabName === 'plan') { document.getElementById('planTab').style.display = 'block'; document.getElementById('planTab').classList.add('active'); }
-            else if (tabName === 'library') {
-                const library = document.getElementById('libraryTab');
-                library.style.display = 'block';
-                library.classList.add('active');
-                renderLibrary();
-            }
-            else if (tabName === 'history') { document.getElementById('historyTab').style.display = 'block'; renderFullHistory(); }
+            if (window.location.hash !== `#${name}`) window.history.pushState(null, '', `#${name}`);
+            showTab(tab);
+            window.scrollTo(0, 0);
         });
-    });
+    }
+    window.addEventListener('hashchange', followHash);
+    if (window.location.hash) followHash();
 }
 
 function renderFullHistory() {
@@ -2616,6 +2770,7 @@ async function finalizeManualLogSave(exercises) {
         seasonId: activeSeason?.id || null
     };
 
+    const prRecap = buildWorkoutPrRecap(log);
     isSaving = true;
     lockInputs(true);
     btn.textContent = 'SAVING...';
@@ -2632,17 +2787,19 @@ async function finalizeManualLogSave(exercises) {
     }
 
     if (success) {
-        // Success state for the modal button
-        showButtonSuccess(btn, 'WORKOUT SAVED!', 1500, () => {
+        const pending = window.workoutOffline?.isPending(log.id);
+        const label = pending ? 'SAVED ON DEVICE' : 'WORKOUT SAVED!';
+        showButtonSuccess(btn, label, 1500, () => {
             closeModal('manualLogModal');
             btn.textContent = 'SAVE LOG';
             lockInputs(false);
             manualLogData = {};
-        });
+            renderWorkoutPrRecap(log, prRecap);
+        }, false);
 
         // Also trigger success state for the main "COMPLETE WORKOUT" button if it exists
         const mainBtn = document.getElementById('completeWorkoutBtn');
-        showButtonSuccess(mainBtn, 'WORKOUT SAVED!', 2000, null, false);
+        showButtonSuccess(mainBtn, label, 2000, null, false);
     } else {
         showNotification('SAVE ERROR', 'Problem saving to Firebase.');
     }
@@ -2656,6 +2813,32 @@ Object.assign(window, {
     confirmCompleteWorkout, closeZeroRepsModal, saveActiveSeasonStart, searchManualExercises,
     submitManualLog, addExerciseToEdit, confirmDeleteSet, cancelSetDeletion, selectSetForDeletion,
     showInstructions, togglePlanDay, filterLibrary, showExerciseInfo, selectWorkoutDay, selectManualExercise
+});
+
+window.workoutOffline = offlineControls(window, {
+    snapshot() {
+        let drafts;
+        try { drafts = JSON.parse(localStorage.getItem(getProgressStorageKey())); } catch { drafts = null; }
+        return { activeSeason, trainingPlan: trainingPlanData, progressionPlan: progressionPlanData,
+            workouts: getSeasonWorkoutLogs(), drafts };
+    },
+    committed(log) {
+        if (!findSeasonLog(log.id)) return;
+        recordHistoryLogs = withSeasonLog(recordHistoryLogs, log, activeSeason?.startDate);
+        refreshUI(['logs', 'stats']);
+    },
+    async reload() {
+        if (!activeSeason || isSaving) return;
+        const season = activeSeason;
+        const current = recordHistoryLogs;
+        const logs = await loadSeasonLogs(window, season.startDate);
+        if (season !== activeSeason || isSaving || current !== recordHistoryLogs) return;
+        recordHistoryLogs = logs;
+        recordHistoryReady = true;
+        refreshUI(document.activeElement?.matches('input, textarea') ? ['logs', 'stats'] : undefined);
+    },
+    status: updateSyncStatus,
+    notify: showNotification
 });
 
 init();

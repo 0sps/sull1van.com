@@ -418,7 +418,7 @@ test('the rolling plan starts on Push, numbers the selector lifts, and recommend
     trainingPlanData.lastGeneratedAt = now.toISOString();
     const coach = window.WorkoutCoach.create({ getExerciseData: id => exercisesData[id], lbsToKg, displayWeight });
     const app = pageContext('js/workout-app.js', ['setTodaysWorkout', 'switchWorkout', 'getWorkoutData', 'getWorkoutDayNumber'], {
-        trainingPlanData, openModal() {}, updateWorkoutDisplay() {}, escapeHtml: String, getUnscheduledDrafts: () => []
+        trainingPlanData, getStoredDraft() {}, getScheduledDraftKey() {}, openModal() {}, updateWorkoutDisplay() {}, escapeHtml: String, getUnscheduledDrafts: () => []
     });
     app.setTodaysWorkout();
     app.switchWorkout();
@@ -486,7 +486,7 @@ test('session completion and earned progression have distinct labels and button 
     assert.equal(toggles.get('achieved'), false);
     liveSets = log('2026-09-29', [10, 10, 10]).exercises[0].sets;
     sandbox.checkExerciseCompletion('key');
-    assert.equal(sandbox.elements.get('coach-status-key').textContent, 'Increase earned for next session');
+    assert.equal(sandbox.elements.get('coach-status-key').textContent, 'New estimated strength best');
     assert.equal(toggles.get('achieved'), true);
 });
 test('the workout entry turns green at the minimum prescription independently of growth sets', () => {

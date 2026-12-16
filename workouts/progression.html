@@ -43,24 +43,6 @@
             gap: 14px;
         }
 
-        .logo h1 {
-            font-family: 'Bebas Neue', sans-serif;
-            font-size: var(--type-display);
-            letter-spacing: 4px;
-            background: var(--gradient-fire);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
-
-        .user-info {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            color: var(--text-muted);
-            font-size: var(--type-meta);
-        }
-
         .sync-status {
             border: 1px solid rgba(0, 255, 136, 0.28);
             background: rgba(0, 255, 136, 0.08);
@@ -90,24 +72,6 @@
             color: var(--text-primary);
             border-color: var(--accent-primary);
             box-shadow: 0 0 18px rgba(255, 61, 0, 0.16);
-        }
-
-        .nav-tabs {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 28px;
-            flex-wrap: wrap;
-        }
-
-        .nav-tab {
-            padding: 12px 20px;
-            background: var(--bg-secondary);
-            border: 1px solid var(--border);
-            color: var(--text-secondary);
-            font-family: 'Space Mono', monospace;
-            font-size: var(--type-meta);
-            text-transform: uppercase;
-            letter-spacing: 1px;
         }
 
         .panel {
@@ -533,10 +497,6 @@
                 padding: 14px;
             }
 
-            .logo h1 {
-                font-size: var(--type-heading);
-            }
-
             h2 {
                 font-size: var(--type-heading);
             }
@@ -615,9 +575,11 @@
     </style>
     <link rel="stylesheet" href="css/coach.css">
     <link rel="stylesheet" href="css/progression.css">
+    <link rel="stylesheet" href="css/shell.css">
+    <script defer src="js/navigation.js"></script>
 </head>
 
-<body data-workouts-page="progression">
+<body class="log-shell" data-workouts-page="progression">
     <div class="loading-overlay" id="loadingOverlay">
         <div class="loading-spinner"></div>
         <p class="loading-text">Loading progression...</p>
@@ -642,14 +604,7 @@
             </div>
         </header>
 
-        <nav class="nav-tabs">
-            <a href="app.html" class="nav-tab">Today's Workout</a>
-            <a href="app.html" class="nav-tab">Full Plan</a>
-            <a href="app.html" class="nav-tab">Exercise Library</a>
-            <a href="app.html" class="nav-tab">Workout History</a>
-            <a href="body.html" class="nav-tab">Body</a>
-            <a href="progression.html" class="nav-tab active" aria-current="page">Progression</a>
-        </nav>
+        <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
 
         <main>
             <div class="coach-page-heading">
@@ -669,6 +624,27 @@
                     <summary id="coachOtherLiftsLabel">Other lifts today</summary>
                     <ul class="coach-lift-list" id="coachOtherLiftsList"></ul>
                 </details>
+            </section>
+            <section id="insights" class="insights" aria-labelledby="insightsTitle">
+                <div class="insight-heading">
+                    <h2 id="insightsTitle">Training insights</h2>
+                    <label>Period
+                        <select id="insightRange">
+                            <option value="season">This season</option>
+                            <option value="30">Last 30 days</option>
+                            <option value="90">Last 90 days</option>
+                            <option value="cycle">Last cycle</option>
+                        </select>
+                    </label>
+                </div>
+                <div id="insightViews" role="group" aria-label="Training report">
+                    <button data-report="strength" aria-pressed="true">Strength</button>
+                    <button data-report="muscles" aria-pressed="false">Muscles</button>
+                    <button data-report="consistency" aria-pressed="false">Consistency</button>
+                    <button data-report="seasons" aria-pressed="false">Seasons</button>
+                </div>
+                <p id="insightDates" role="status"></p>
+                <div id="insightPanel"></div>
             </section>
             <section class="season-overview" id="seasonOverview" aria-labelledby="seasonHeading">
                 <div class="season-heading"><h2 id="seasonHeading">PROGRESS</h2></div>
@@ -762,7 +738,8 @@
     <script type="module">
         import { startWorkoutPage } from './js/workout-firebase.js';
         import { loadSeasonLogs } from './js/workout-history.js';
-        startWorkoutPage(() => init(loadSeasonLogs), { redirect: 'progression.html' });
+        import { mountInsights } from './js/insights-view.js';
+        startWorkoutPage(() => init(loadSeasonLogs, mountInsights), { redirect: 'progression.html' });
     </script>
 
     <script src="js/config.js"></script>
@@ -780,6 +757,7 @@
         let liftRows = [];
         let selectedExerciseId = null;
         let initStarted = false;
+        let refreshInsights;
         const MONTH_CODES = Object.freeze(['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
 
         const recordTracker = window.WorkoutRecords?.create
@@ -796,6 +774,7 @@
         };
 
         const coach = window.WorkoutCoach.create({
+            useLiftGuides: true,
             getProgressionPlan: () => progressionPlanData,
             getWorkoutLogs: () => workoutLogs,
             getExerciseData: exerciseId => exercisesData[exerciseId] || null,
@@ -869,7 +848,10 @@
             const text = document.getElementById('syncText');
             el.classList.toggle('error', state === 'error');
             icon.innerHTML = progressionIcon(state === 'error' ? 'error' : state === 'syncing' ? 'sync' : 'check');
-            text.textContent = state === 'error' ? 'Error' : state === 'syncing' ? 'Syncing' : 'Synced';
+            const status = window.workoutHistoryStatus;
+            const ready = status?.pending ? status.pending + ' pending' : status?.cached ? 'Offline' : 'Synced';
+            text.textContent = state === 'error' ? 'Error' : state === 'syncing' ? 'Syncing' : ready;
+            if (state === 'synced' && ready !== 'Synced') icon.innerHTML = progressionIcon('clock');
         }
 
         function showLoadingError(message, detail = '') {
@@ -1061,7 +1043,8 @@
             });
         }
 
-        function formatLiftWeight(kg) {
+        function formatLiftWeight(kg, recommendation) {
+            if (recommendation?.guideSettings?.step) return coach.formatGuideWeight(kg);
             if (!Number.isFinite(kg)) return 'No baseline';
             return `${displayWeight(kg)} lbs`;
         }
@@ -1137,7 +1120,7 @@
                     const recommendation = row.recommendation;
                     const session = recommendation.recentSession;
                     if (recommendation.usesEstimatedMax) {
-                        const weight = formatLiftWeight(recommendation.targetWeightKg);
+                        const weight = formatLiftWeight(recommendation.targetWeightKg, recommendation);
                         const estimate = formatLiftWeight(recommendation.bestEstimate.estimatedMaxKg);
                         return `<li><span class="context-icon lift-action-icon" aria-hidden="true">${progressionIcon(group.icon)}</span><div class="lift-action-content"><strong>${escapeHtml(getLiftName(row))}</strong><span class="lift-action-change">${escapeHtml(weight)} × ${escapeHtml(recommendation.repRange.max)} reps <span>next target</span></span><span class="lift-action-last">Best estimated max: ${escapeHtml(estimate)}</span></div></li>`;
                     }
@@ -1197,7 +1180,7 @@
         }
 
         function renderCoachBrief(snapshot, { ready, building, reduce, noData }) {
-            const advice = snapshot.workoutAdvice;
+            const advice = [...snapshot.workoutAdvice, ...(snapshot.repGuides || [])];
             const focus = advice[0];
             const latestWorkout = snapshot.latestWorkout;
             document.getElementById('coachReadout').textContent = `${ready} ready to add weight. ${building} building reps.`;
@@ -1206,8 +1189,8 @@
             document.getElementById('coachFocusLift').textContent = focus?.name || 'No lifts scheduled today';
             const hasWeight = focus && Number.isFinite(focus.targetWeightKg);
             const weight = document.getElementById('coachNextWeight');
-            weight.textContent = focus ? focus.action === 'setup' ? 'Set a rep range'
-                : hasWeight ? formatLiftWeight(focus.targetWeightKg) : 'Choose a starting weight' : '';
+            weight.textContent = focus?.repTarget || (focus ? focus.action === 'setup' ? 'Set a rep range'
+                : hasWeight ? formatLiftWeight(focus.targetWeightKg, focus) : 'Choose a starting weight' : '');
             weight.classList.toggle('coach-instruction', !hasWeight);
             weight.hidden = !focus;
             document.getElementById('coachNextSets').textContent = focus?.repRange.min
@@ -1223,7 +1206,7 @@
             document.getElementById('coachOtherLiftsList').innerHTML = otherLifts.map(lift => `
                 <li><strong>${escapeHtml(lift.name)}</strong>
                     <span>${escapeHtml(lift.actionLabel)}</span>
-                    <span>${Number.isFinite(lift.targetWeightKg) ? escapeHtml(formatLiftWeight(lift.targetWeightKg)) : lift.action === 'setup' ? 'Set a rep range' : 'Choose a starting weight'}${lift.repRange.min ? ` · ${lift.requiredWorkingSets} working sets × ${escapeHtml(lift.repRange.label)} reps` : ''}</span>
+                    <span>${lift.repTarget ? escapeHtml(lift.repTarget) : Number.isFinite(lift.targetWeightKg) ? escapeHtml(formatLiftWeight(lift.targetWeightKg, lift)) : lift.action === 'setup' ? 'Set a rep range' : 'Choose a starting weight'}${lift.repRange.min ? ` · ${lift.requiredWorkingSets} working sets × ${escapeHtml(lift.repRange.label)} reps` : ''}</span>
                 </li>`).join('');
             document.getElementById('coachWeekTarget').textContent = snapshot.activeRecently ? 'Workout logged this week.' : 'No workout in the last seven days.';
             document.getElementById('coachWeekDetail').textContent = latestWorkout
@@ -1251,7 +1234,7 @@
                 const latest = row.latest
                     ? `<span class="num-strong">${escapeHtml(formatLiftWeight(row.latest.maxWeightKg))} × ${escapeHtml(row.latest.reps)}</span><div class="lift-meta">${escapeHtml(formatDate(row.latest.date, DateFormats.SHORT))}</div>`
                     : '<span class="status-pill warn">No Data</span>';
-                const target = `<span class="num-strong target-glow">${Number.isFinite(row.targetTodayKg) ? escapeHtml(formatLiftWeight(row.targetTodayKg)) : 'Choose starting weight'} × ${escapeHtml(row.repRange.label)}</span><div class="lift-meta">${escapeHtml(row.recommendation.requiredWorkingSets)} working sets</div>`;
+                const target = `<span class="num-strong target-glow">${Number.isFinite(row.targetTodayKg) ? escapeHtml(formatLiftWeight(row.targetTodayKg, row.recommendation)) : 'Choose starting weight'} × ${escapeHtml(row.repRange.label)}</span><div class="lift-meta">${escapeHtml(row.recommendation.requiredWorkingSets)} working sets</div>`;
                 const status = `<span class="status-pill ${escapeHtml(row.status.className)}">${escapeHtml(row.status.label)}</span>`;
                 const confidence = `<span class="status-pill ${escapeHtml(row.confidence.className)}">${escapeHtml(row.confidence.label)}</span><div class="lift-meta">${escapeHtml(row.confidence.detail)}</div>`;
                 const strengthGainLbs = Number.isFinite(row.seasonStrengthGainKg) ? Math.round(kgToLbs(row.seasonStrengthGainKg)) : null;
@@ -1547,10 +1530,19 @@
             const snapshot = getSharedSeasonSnapshot(season);
             buildLiftRows(snapshot.workoutAdvice, season);
             renderHero(snapshot);
-            renderSummary(snapshot);
+            const key = trainingPlanData.schedule?.[WorkoutDate.getScheduleDayIndex(trainingPlanData)];
+            const today = trainingPlanData.workouts?.[key]?.exercises || [];
+            const repGuides = today.filter(ex => !coach.isExerciseEligible(ex.id)).map(ex => {
+                const guide = coach.getLiftGuide(ex.id, ex, season);
+                return { name: exercisesData[ex.id]?.name || ex.id, action: 'reps', actionLabel: 'Rep target',
+                    repTarget: guide.today, repRange: {}, reason: guide.milestone,
+                    confidence: { detail: guide.previous + ' · ' + guide.confidence } };
+            });
+            renderSummary({ ...snapshot, repGuides });
             renderLiftTable();
             renderLiftSelect();
             renderSelectedChart();
+            refreshInsights?.({ catalog: exercisesData, season, logs: workoutLogs });
         }
 
         window.addEventListener('exercises-updated', ({ detail }) => {
@@ -1558,7 +1550,7 @@
             if (document.getElementById('loadingOverlay').style.display === 'none') renderAll();
         });
 
-        async function init(loadSeasonLogs) {
+        async function init(loadSeasonLogs, mountInsights) {
             initStarted = true;
             try {
                 [, trainingPlanData, progressionPlanData, activeSeason] = await Promise.all([
@@ -1570,6 +1562,7 @@
                 setSyncStatus('syncing');
                 workoutLogs = await loadSeasonLogs(window, activeSeason.startDate);
                 setSyncStatus('synced');
+                refreshInsights = mountInsights?.({ activeSeason, plan: trainingPlanData, progressionPlan: progressionPlanData, coach });
                 renderAll();
                 document.getElementById('loadingOverlay').style.display = 'none';
             } catch (error) {

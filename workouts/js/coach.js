@@ -356,14 +356,247 @@
             return baselineWeightKg + getPlannedProgressKgForDate(date, weeklyTargetIncreaseKg, goalIncreaseKg);
         }
 
+        // Settings are local to this account, device and exercise. The equipment
+        // grid is optional because machines can start at an arbitrary weight.
+        const guidesEnabled = !!options.useLiftGuides;
+        const pounds = kg => Math.round(kg / lbsToKg(1) * 10) / 10;
+        const formatGuideWeight = kg => Number.isFinite(kg) ? `${pounds(kg)} lbs` : 'No load';
+        const storageKey = id => {
+            const owner = window.currentUser?.uid || window.currentUser?.email;
+            return owner && `seans-log:guide:${owner}:${id}`;
+        };
+
+        function guideSettings(id, config) {
+            const key = storageKey(id);
+            let saved;
+            try { if (key) saved = JSON.parse(window.localStorage.getItem(key)); }
+            catch { /* The plan still works when browser storage is unavailable. */ }
+            const positive = (value, limit = 9999) => Number.isFinite(value) && value >= 0.1 && value <= limit ? value : 0;
+            const step = positive(saved?.step);
+            const first = step && positive(saved?.first);
+            const ceiling = positive(saved?.ceiling);
+            return {
+                step, first, ceiling: step && ceiling >= (first || step) ? ceiling : 0,
+                gap: positive(saved?.gap, 365) || positive(Number(config.returnAfterDays), 365) || 21,
+                reduction: [0, 5, 10, 15, 20].includes(saved?.reduction) ? saved.reduction : 10
+            };
+        }
+
+        // Regular sessions use the first available load at or above the estimate,
+        // capped at the machine limit. Returns round down after the reduction.
+        function equipmentLoad(lb, settings, returning = false) {
+            const { step, ceiling, reduction } = settings;
+            const first = settings.first || step;
+            const reduced = returning && reduction > 0;
+            const raw = reduced ? lb * (1 - reduction / 100) : lb;
+            if (!step) return Math.min(9999, Math.max(1, Math.floor(raw)));
+            const index = (raw - first) / step;
+            const limit = Math.floor(((ceiling || 9999) - first) / step + 1e-6);
+            const selected = reduced ? Math.floor(index + 1e-6) : Math.ceil(index - 1e-6);
+            return Math.round((first + step * Math.max(0, Math.min(limit, selected))) * 10) / 10;
+        }
+
+        // Keep a successful, uniform working weight while building reps.
+        // Only a full set of upper-end reps earns the configured equipment step.
+        function guidedLoad(reference, settings, workingSets, range, count, returning = false) {
+            const last = guideRows({ workingSets }, false).slice(0, count);
+            const uniform = last.length === count && last.every(s => s.weight === last[0].weight);
+            const previous = uniform ? pounds(last[0].weight) : null;
+            if (returning) {
+                return equipmentLoad(uniform ? Math.min(reference, previous) : reference, settings, true);
+            }
+            let load = reference;
+            if (uniform && last.every(s => s.reps >= range.min)) {
+                const topped = last.every(s => s.reps >= range.max);
+                const next = previous + (topped ? settings.step : 0);
+                load = Math.max(reference, next);
+            }
+            return equipmentLoad(load, settings);
+        }
+
+        function getNextLoadKg(estimateKg, target, sets = []) {
+            const raw = getEstimatedTargetWeightKg(estimateKg, target.repRange.max, target.exerciseId);
+            if (!Number.isFinite(raw) || !target.guideSettings) return raw;
+            return lbsToKg(guidedLoad(pounds(raw), target.guideSettings, getWorkingSets(sets),
+                target.repRange, target.requiredWorkingSets));
+        }
+
+        function bindGuideSettings(root, refresh) {
+            root.addEventListener('submit', event => {
+                const form = event.target;
+                const id = form.dataset?.liftSettings;
+                if (!id) return;
+                event.preventDefault();
+                const error = form.querySelector('[role="alert"]');
+                const value = name => Number(form.elements.namedItem(name)?.value || 0);
+                const step = value('stepLbs');
+                const first = value('firstLbs');
+                const ceiling = value('ceilingLbs');
+                if (!step && (first || ceiling)) {
+                    error.textContent = 'Add the size of each weight increment.';
+                    return;
+                }
+                if (ceiling && ceiling < (first || step)) {
+                    error.textContent = 'The maximum must be at least the first weight.';
+                    return;
+                }
+                const key = storageKey(id);
+                if (!key) {
+                    error.textContent = 'Sign in to save lift settings.';
+                    return;
+                }
+                try {
+                    window.localStorage.setItem(key, JSON.stringify({
+                        step, first, ceiling, gap: value('returnDays'), reduction: value('reduction')
+                    }));
+                } catch {
+                    error.textContent = 'Unable to save settings. Check available browser storage.';
+                    return;
+                }
+                refresh();
+                const updated = [...root.querySelectorAll('[data-lift-settings]')].find(item => item.dataset.liftSettings === id);
+                updated?.closest('details')?.querySelector('summary')?.focus({ preventScroll: true });
+            });
+        }
+
+        function guideRows(session, repOnly) {
+            return (session?.workingSets || []).map(set => {
+                const row = normalizeSet(set);
+                if (repOnly && (set.weight == null || set.weight === '')) row.weight = 0;
+                return row;
+            }).filter(set => isValidWorkingSet(set, repOnly));
+        }
+
+        // Compare complete sets at the same logged loads on three distinct days.
+        // A change in volume or equipment alone should not flag a decline.
+        function liftTrend(id, sessions, now, required = 1) {
+            const repOnly = !isExerciseEligible(id);
+            const samples = sessions.slice(0, 3);
+            if (samples.length < 3 || now - new Date(samples[2].log.date) > 21 * 86400000) return null;
+            if (new Set(samples.map(s => new Date(s.log.date).toDateString())).size !== 3) return null;
+            let loads;
+            const totals = [];
+            for (const sample of samples.reverse()) {
+                const rows = guideRows(sample, repOnly);
+                const plan = sample.log.plannedExercises?.find?.(ex => (ex.exerciseId || ex.id) === id);
+                const needed = plan ? workingCount(plan) : required;
+                if (!rows.length || rows.length < needed || rows.length !== sample.workingSets.length) return null;
+                const pattern = rows.map(set => pounds(set.weight)).join(',');
+                if (loads && loads !== pattern) return null;
+                loads = pattern;
+                totals.push(rows.reduce((sum, set) => sum + set.reps, 0));
+            }
+            const [first, middle, last] = totals;
+            const declining = middle < first && last < middle && last <= first * .9;
+            if (!declining && (middle > first || last > first)) return null;
+            const name = getExerciseData(id)?.name || id;
+            return { name, declining, label: `${declining ? 'Decline' : 'Plateau'} · ${totals.join(' → ')} working reps at matching loads` };
+        }
+
+        function renderTrainingTrends(season) {
+            const now = getNow();
+            const trends = [];
+            for (const [id, sessions] of season.byExercise) {
+                const trend = liftTrend(id, sessions, now);
+                if (trend) trends.push(trend);
+            }
+            if (!trends.length) return '';
+            const count = trends.filter(trend => trend.declining).length;
+            const title = count >= 2 ? `Possible fatigue · ${count} lifts declining` : 'Lifts to review';
+            return `<details class="coach-trends" ${count >= 2 ? 'open' : ''}>
+                <summary>${title}</summary>
+                <p>Comparing three sessions in 21 days with matching work sets and weights.${count >= 2 ? ' Review rest, effort and any changes in technique before increasing load.' : ''}</p>
+                <ul>${trends.map(t => `<li><strong>${escapeText(t.name)}</strong> · ${t.label}</li>`).join('')}</ul>
+            </details>`;
+        }
+
+        function workingCount(ex) {
+            return Math.max(1, Math.floor(Number(ex.workingSets) || (Number(ex.sets) - 1) || 1));
+        }
+
+        function getLiftGuide(exerciseId, ex = {}, season = createSeason()) {
+            const target = buildCoachRecommendation(exerciseId, ex, season);
+            const bodyweight = !target;
+            const config = target?.coachConfig || getCoachConfig(getPlan()?.exercises?.[exerciseId]);
+            const settings = target?.guideSettings || guideSettings(exerciseId, config);
+            const sessions = season.byExercise.get(exerciseId) || [];
+            const now = parseValidDate(getNow()) || new Date();
+            const range = target?.repRange || parseRepRange(config.repRange || ex.reps);
+            const targetLbs = target?.targetWeightDisplay ?? null;
+            const count = target?.requiredWorkingSets || workingCount(ex);
+            const last = guideRows(sessions[0], bodyweight);
+            const gap = settings.gap * 86400000;
+            const complete = sessions.filter(s => now - new Date(s.log.date) <= gap && guideRows(s, bodyweight).length >= count).length;
+            const returning = bodyweight ? !!last.length && Math.floor((now - new Date(sessions[0].log.date)) / 86400000) > settings.gap : target.action === 'return';
+            const confidence = returning ? 'Returning' : complete >= 2 ? 'High confidence' : 'Low confidence';
+            const previous = !sessions.length ? 'No session yet' : !last.length ? 'No working sets'
+                : last.every(s => s.weight === last[0].weight)
+                    ? `${bodyweight ? '' : pounds(last[0].weight) + ' lb × '}${last.map(s => s.reps).join(', ')}${bodyweight ? ' reps' : ''}`
+                    : last.map(s => bodyweight ? `${s.reps} reps` : `${pounds(s.weight)} lb × ${s.reps}`).join(' · ');
+            const usableRange = range.max > 0 && range.max <= 999 && count <= 999;
+            const reps = [];
+            const matched = last.length >= count && (bodyweight || last.slice(0, count).every(s => pounds(s.weight) === targetLbs));
+            if (usableRange) {
+                for (let i = 0; i < count; i++) {
+                    const aim = matched ? last[i].reps + 1 : range.min;
+                    const returnReps = bodyweight && last[i] ? Math.max(1, Math.floor(last[i].reps * (1 - settings.reduction / 100))) : range.min;
+                    const minimum = bodyweight && matched ? 1 : range.min;
+                    reps.push(returning ? Math.min(range.max, returnReps) : Math.max(minimum, Math.min(range.max, aim)));
+                }
+            }
+            const same = reps.every(rep => rep === reps[0]);
+            const goal = same ? `${count} × ${reps[0]} reps` : `${reps.join(', ')} reps`;
+            const today = !usableRange ? 'Set a numeric rep range' : bodyweight ? goal : targetLbs ? `${targetLbs} lb · ${goal}` : `Choose a load · ${goal}`;
+            const atTop = matched && last.slice(0, count).every(s => s.reps >= range.max);
+            const milestone = !usableRange ? 'Edit the planned reps for this lift.'
+                : returning ? 'Complete the return session and review your next target.'
+                : !last.length ? 'Log all working sets to establish a baseline.'
+                : atTop ? (bodyweight ? 'Rep goal met. Repeat it or adjust the range.' : settings.step
+                    ? 'Top setting reached. Review your equipment limit or rep range.'
+                    : 'Full range met. Add your equipment step for a higher load.')
+                : `Reach ${range.max} reps on ${count === 1 ? 'one working set' : 'all ' + count + ' working sets'}.`;
+            const trend = liftTrend(exerciseId, sessions, now, count);
+            return { exerciseId, bodyweight, target, targetLbs, reps, previous, today, milestone, returning, settings,
+                trend: trend?.label || '', confidence: `${confidence} · ${complete} complete session${complete === 1 ? '' : 's'} in ${settings.gap} days` };
+        }
+
+        function escapeText(value) {
+            return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+        }
+
+        function renderLiftGuide(guide, { settings = true } = {}) {
+            const { step, first, ceiling, reduction, gap } = guide.settings;
+            const weight = (name, label, value) => `<label>${label}<input name="${name}" type="number" min="0.1" step="0.1" max="9999" inputmode="decimal" value="${value || ''}" placeholder="Auto"></label>`;
+            return `<div class="lift-guide">
+                <div><span>Last</span> ${escapeText(guide.previous)}</div>
+                <div><span>${guide.returning ? 'Return' : 'Today'}</span> <strong>${escapeText(guide.today)}</strong></div>
+                <details>
+                    <summary>${guide.trend ? escapeText(guide.trend.split(' · ')[0]) + ' · ' : ''}${settings ? 'Goal & settings' : 'Next milestone'}</summary>
+                    <p>${escapeText(guide.milestone)}</p>
+                    ${guide.trend ? `<p>${escapeText(guide.trend)}</p>` : ''}
+                    <p>${escapeText(guide.confidence)}</p>
+                    ${settings ? `<form data-lift-settings="${escapeText(guide.exerciseId)}">
+                        ${guide.bodyweight ? '' : `<p>Available weights in lb. Leave blank to use the calculated load.</p>
+                        <div>${weight('stepLbs', 'Step', step)}${weight('firstLbs', 'First', first)}${weight('ceilingLbs', 'Max', ceiling)}</div>`}
+                        <div><label>Break over (days)<input name="returnDays" type="number" min="1" max="365" step="1" inputmode="numeric" required value="${gap}"></label>
+                        <label>Return ${guide.bodyweight ? 'reps' : 'load'}<select name="reduction">${[0, 5, 10, 15, 20].map(v => `<option value="${v}"${v === reduction ? ' selected' : ''}>${v ? '−' + v + '%' : 'Unchanged'}</option>`).join('')}</select></label></div>
+                        <div role="alert"></div>
+                        <button type="submit">Save for this lift on this device</button>
+                    </form>` : ''}
+                </details>
+            </div>`;
+        }
+
         function buildCoachRecommendation(exerciseId, workoutExercise = {}, season = createSeason()) {
             if (!isExerciseEligible(exerciseId)) return null;
             const planExercise = getPlan()?.exercises?.[exerciseId] || {};
             const coachConfig = getCoachConfig(planExercise);
+            const guide = guidesEnabled ? guideSettings(exerciseId, coachConfig) : null;
+            if (guide) coachConfig.returnAfterDays = guide.gap;
             const repRange = parseRepRange(coachConfig.repRange || workoutExercise.reps);
             // The logger's first planned row defaults to a warmup. Explicit workingSets overrides this.
-            const requiredWorkingSets = Math.max(1, Math.floor(Number(workoutExercise.workingSets) || (Number(workoutExercise.sets) - 1) || 1));
-            const key = JSON.stringify([exerciseId, repRange.label, requiredWorkingSets]);
+            const requiredWorkingSets = workingCount(workoutExercise);
+            const key = JSON.stringify([exerciseId, repRange.label, requiredWorkingSets, guide]);
             if (season.recommendations.has(key)) return season.recommendations.get(key);
             const sessions = (season.byExercise.get(exerciseId) || [])
                 .map(session => projectSession(session, exerciseId, repRange, coachConfig.allowZeroWeight));
@@ -424,7 +657,7 @@
                     : lastEvaluation.strengthProgressEarned ? 'increase' : 'repeat';
                 reason = `Your best season estimated max is ${displayWeight(bestEstimate.estimatedMaxKg)} lb, from ${displayWeight(bestEstimate.weightKg)} lb × ${bestEstimate.reps} reps. This weight is calculated for ${repRange.max} reps using the same formula as your PRs.`;
                 if (action === 'incomplete') reason += ` Finish ${requiredWorkingSets} working sets before earning progression.`;
-                if (action === 'return') reason += ` Your last attempt was ${daysSinceLift} days ago; rebuild the rep range as you return.`;
+                if (action === 'return') reason += ` Your last attempt was ${daysSinceLift} days ago. Rebuild the rep range as you return.`;
             } else if (!repRange.min) {
                 action = 'setup';
                 targetWeightKg = null;
@@ -457,9 +690,24 @@
                 targetWeightKg = lbsToKg(Math.max(1, displayWeight(targetWeightKg)));
             }
             const labels = { baseline: 'Establish a baseline', setup: 'Set the rep range', increase: 'Add one step', reduce: 'Try one step lighter', return: 'Ease back in', incomplete: 'Finish the full session', repeat: 'Build reps at this weight' };
+            let targetWeightDisplay = Number.isFinite(targetWeightKg) ? displayWeight(targetWeightKg) : null;
+            if (guide && targetWeightDisplay > 0) {
+                const reference = targetWeightDisplay;
+                targetWeightDisplay = guidedLoad(reference, guide, current?.workingSets, repRange, requiredWorkingSets, action === 'return');
+                if (action === 'repeat' || action === 'increase') {
+                    const sets = guideRows(current, false).slice(0, requiredWorkingSets);
+                    if (sets.length === requiredWorkingSets && sets.every(s => s.weight === sets[0].weight)) {
+                        action = targetWeightDisplay > pounds(sets[0].weight) ? 'increase' : 'repeat';
+                    }
+                }
+                targetWeightKg = lbsToKg(targetWeightDisplay);
+                if (reference !== targetWeightDisplay) {
+                    reason += ` The formula gives ${reference} lb. ${action === 'return' ? 'Ease back in at' : guide.step ? 'Use the available setting of' : 'Keep your last working load of'} ${targetWeightDisplay} lb.`;
+                }
+            }
             const recommendation = {
                 exerciseId, repRange, requiredWorkingSets, targetWeightKg,
-                targetWeightDisplay: Number.isFinite(targetWeightKg) ? displayWeight(targetWeightKg) : null,
+                targetWeightDisplay, guideSettings: guide,
                 sessions, recentSession: current, recentSessions,
                 bestEstimate, usesEstimatedMax,
                 referenceEstimatedMaxKg: usesEstimatedMax ? bestEstimate.estimatedMaxKg : null,
@@ -614,6 +862,8 @@
 
         return {
             isExerciseEligible,
+            getLiftGuide, renderLiftGuide, renderTrainingTrends, bindGuideSettings,
+            formatGuideWeight, getNextLoadKg,
             parseRepRange,
             calculateEstimatedMaxKg,
             getEstimatedTargetWeightKg,
