@@ -22,17 +22,8 @@
 }
 body { font-family: 'DM Sans', sans-serif; font-size: var(--type-body); line-height: 1.5; }
 .container { max-width: 1280px; padding: 24px 32px 64px; }
-header { padding: 4px 0 20px; margin-bottom: 20px; }
-.logo h1 { font-size: var(--type-heading); letter-spacing: 2px; background: none; -webkit-text-fill-color: var(--text-primary); }
-.user-info { font-size: var(--type-meta); }
-.btn, .nav-tab, .coach-primary-link { font-family: 'DM Sans', sans-serif; }
+.btn, .coach-primary-link { font-family: inherit; }
 .btn, .sync-status { border-radius: 6px; font-size: var(--type-body); }
-.nav-tabs { gap: 8px; margin-bottom: 36px; }
-.nav-tab { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-height: 44px; border: 1px solid var(--coach-border); background: var(--bg-secondary); color: var(--text-primary); font-size: var(--type-body); font-weight: 600; padding: 8px 14px; text-transform: none; text-decoration: none; letter-spacing: 0; border-radius: 8px; }
-.nav-tab.active { color: var(--bg-primary); background: var(--coach); border-color: var(--coach); box-shadow: none; font-weight: 700; }
-.nav-tab:hover { background: var(--bg-tertiary); border-color: var(--coach); }
-.nav-tab:focus-visible { outline: 2px solid var(--coach); outline-offset: 3px; }
-.nav-tab.active:hover { background: #c3f4e5; }
 .coach-page-heading { margin-bottom: 28px; }
 .coach-page-heading h1 { margin: 0; font-family: 'Bebas Neue', sans-serif; font-size: var(--type-display); font-weight: 400; line-height: 1.1; letter-spacing: 1px; }
 .coach-page-subtitle { margin: 6px 0 0; color: var(--text-secondary); font-size: var(--type-body); }
@@ -199,12 +190,6 @@ th { font-size: var(--type-body); color: var(--text-secondary); }
     .side-stat { padding: 12px; }
     .stat-heading { align-items: flex-start; gap: 8px; }
     .container { padding: 16px 16px 40px; }
-    header { gap: 12px; }
-    .header-right { gap: 8px; }
-    .user-info { max-width: 180px; }
-    #userEmail { overflow: hidden; text-overflow: ellipsis; }
-    .nav-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px 28px; padding: 0 16px 8px; }
-    .nav-tab { white-space: nowrap; padding: 8px 12px; }
     .coach-page-heading { margin-bottom: 24px; }
     .coach-prescription { padding: 22px; grid-template-columns: 1fr; gap: 0; }
     .coach-weight { grid-column: 1; grid-row: auto; text-align: left; font-size: var(--type-display); margin: 12px 0 4px; }

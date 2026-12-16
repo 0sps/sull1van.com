@@ -22,7 +22,7 @@ flowchart LR
     end
 
     subgraph Browser["Browser runtime"]
-        SW["Service Worker<br/>cache seans-log-v39-catalog-REVISION"]
+        SW["Service Worker<br/>cache seans-log-v40-catalog-REVISION"]
         LS["localStorage<br/>catalog + config cache + workout drafts"]
         Charts["Chart.js<br/>body metrics charts"]
     end
@@ -82,7 +82,7 @@ flowchart LR
 | `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts` |
 | `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises/metadata`, `exercises/catalog`, `users/{email}/config/trainingPlan`, local config cache |
 | `body.html` | Body measurements dashboard, Chart.js visualization, and USAF/PFRA-style scoring tools. | Top-level `bodyMeasurements` collection filtered by `userId` |
-| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v39-catalog-REVISION` |
+| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v40-catalog-REVISION` |
 | `js/strength.js` | Shared formula classifier and estimated 1RM calculator. Treats `NONE` as rep-only, uses Epley for blank formulas, and uses the actual rep count in estimate calculations. | Exercise metadata and working sets supplied by page callers; no direct Firestore calls |
 | `js/config-loader.js` | Shared plan transactions, per-user cache and bundled seed loading for the logger, dashboard and editor. Editor access requires server confirmation for writes. | User configs and bundled JSON; page-owned cache helpers |
 | `css/base.css` | Shared identical declarations for the logger, progression dashboard, and training-plan editor. Page scopes use zero specificity, and local styles retain their overrides. | No user data |
@@ -274,7 +274,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v39-catalog-REVISION"]
+    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v40-catalog-REVISION"]
     Activate["service-worker activate"] --> Cleanup["Remove older seans-log caches"]
     Fetch["fetch event"] --> Shell{"network-first asset?"}
     Shell -->|yes| NetworkFirst["Network first; update cache; fallback to cache"]

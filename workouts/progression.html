@@ -43,24 +43,6 @@
             gap: 14px;
         }
 
-        .logo h1 {
-            font-family: 'Bebas Neue', sans-serif;
-            font-size: var(--type-display);
-            letter-spacing: 4px;
-            background: var(--gradient-fire);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
-
-        .user-info {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            color: var(--text-muted);
-            font-size: var(--type-meta);
-        }
-
         .sync-status {
             border: 1px solid rgba(0, 255, 136, 0.28);
             background: rgba(0, 255, 136, 0.08);
@@ -90,24 +72,6 @@
             color: var(--text-primary);
             border-color: var(--accent-primary);
             box-shadow: 0 0 18px rgba(255, 61, 0, 0.16);
-        }
-
-        .nav-tabs {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 28px;
-            flex-wrap: wrap;
-        }
-
-        .nav-tab {
-            padding: 12px 20px;
-            background: var(--bg-secondary);
-            border: 1px solid var(--border);
-            color: var(--text-secondary);
-            font-family: 'Space Mono', monospace;
-            font-size: var(--type-meta);
-            text-transform: uppercase;
-            letter-spacing: 1px;
         }
 
         .panel {
@@ -533,10 +497,6 @@
                 padding: 14px;
             }
 
-            .logo h1 {
-                font-size: var(--type-heading);
-            }
-
             h2 {
                 font-size: var(--type-heading);
             }
@@ -617,7 +577,7 @@
     <link rel="stylesheet" href="css/progression.css">
 </head>
 
-<body data-workouts-page="progression">
+<body class="workout-shell" data-workouts-page="progression">
     <div class="loading-overlay" id="loadingOverlay">
         <div class="loading-spinner"></div>
         <p class="loading-text">Loading progression...</p>
@@ -638,15 +598,15 @@
                     <span id="syncIcon" aria-hidden="true"><svg class="progression-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span>
                     <span id="syncText">Synced</span>
                 </div>
-                <button class="btn" onclick="logout()">LOGOUT</button>
+                <button class="btn" onclick="logout()">Log out</button>
             </div>
         </header>
 
-        <nav class="nav-tabs">
-            <a href="app.html" class="nav-tab">Today's Workout</a>
-            <a href="app.html" class="nav-tab">Full Plan</a>
-            <a href="app.html" class="nav-tab">Exercise Library</a>
-            <a href="app.html" class="nav-tab">Workout History</a>
+        <nav class="nav-tabs" aria-label="Workout navigation">
+            <a href="app.html#workout" class="nav-tab">Today</a>
+            <a href="app.html#plan" class="nav-tab">Plan</a>
+            <a href="app.html#library" class="nav-tab">Library</a>
+            <a href="app.html#history" class="nav-tab">History</a>
             <a href="body.html" class="nav-tab">Body</a>
             <a href="progression.html" class="nav-tab active" aria-current="page">Progression</a>
         </nav>
