@@ -564,14 +564,18 @@
             return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
         }
 
-        function renderLiftGuide(guide, { settings = true } = {}) {
+        function renderLiftGuide(guide, { settings = true, compact = false } = {}) {
             const { step, first, ceiling, reduction, gap } = guide.settings;
             const weight = (name, label, value) => `<label>${label}<input name="${name}" type="number" min="0.1" step="0.1" max="9999" inputmode="decimal" value="${value || ''}" placeholder="Auto"></label>`;
+            const last = `<div><span>Last</span> ${escapeText(guide.previous)}</div>`;
+            const target = `<span>${guide.returning ? 'Return' : compact ? 'Target' : 'Today'}</span> <strong>${escapeText(guide.today)}</strong>`;
+            const trend = guide.trend ? escapeText(guide.trend.split(' · ')[0]) : '';
+            const title = settings ? 'Goal & settings' : 'Next milestone';
             return `<div class="lift-guide">
-                <div><span>Last</span> ${escapeText(guide.previous)}</div>
-                <div><span>${guide.returning ? 'Return' : 'Today'}</span> <strong>${escapeText(guide.today)}</strong></div>
+                ${compact ? '' : last + '<div>' + target + '</div>'}
                 <details>
-                    <summary>${guide.trend ? escapeText(guide.trend.split(' · ')[0]) + ' · ' : ''}${settings ? 'Goal & settings' : 'Next milestone'}</summary>
+                    <summary>${compact ? target : title}${trend ? ' · ' + trend : ''}</summary>
+                    ${compact ? last + '<p><strong>' + title + '</strong></p>' : ''}
                     <p>${escapeText(guide.milestone)}</p>
                     ${guide.trend ? `<p>${escapeText(guide.trend)}</p>` : ''}
                     <p>${escapeText(guide.confidence)}</p>

@@ -155,3 +155,42 @@ test('shared navigation links select the correct logger page and history travers
     window.hashchange();
     visible('workout');
 });
+
+test('an empty row separates goals from actual input and exposes one Log action', () => {
+    const options = { key: '0_press', exerciseId: 'press', setIdx: 1, targetReps: 10, targetWeight: 95 };
+    const row = generateSetHTML(options);
+    assert.equal(row.match(/value=""/g).length, 2);
+    assert.doesNotMatch(row, /placeholder="(?:95|10)"/);
+    assert.equal(row.match(/data-check="press"/g).length, 1);
+    assert.match(row, /aria-label="Log set 2"[^>]*>Log<\/button>/);
+    const edited = generateSetHTML({ ...options, weight: '87.5', reps: '9' });
+    assert.match(edited, /value="87.5" data-type="weight"/);
+    assert.match(edited, /value="9" data-type="reps"/);
+});
+
+test('exercise actions stay in an initially collapsed menu while Add set remains accessible', () => {
+    const { generateExerciseHTML } = require('../js/workout-logic.js');
+    const card = generateExerciseHTML({ id: 'press', name: 'Push & "Press"' }, '0_press', '', { hasProgressionTarget: true });
+    assert.match(card, /aria-controls="options-0_press" aria-expanded="false" aria-label="Options for Push &amp; &quot;Press&quot;"/);
+    const menu = card.slice(card.indexOf('id="options-0_press"'), card.indexOf('class="sets-grid"'));
+    assert.match(menu, /^id="options-0_press" hidden/);
+    for (const option of ['Swap', 'History', 'Coach', 'Remove last set', 'Finish exercise early']) assert.ok(menu.includes(option));
+    assert.doesNotMatch(menu, /Add set/);
+    assert.match(card, /Add set/);
+});
+
+test('the shared navigation and workout controls stay in the normal page flow', () => {
+    const file = path => readFileSync(join(__dirname, '..', path), 'utf8');
+    for (const page of ['app', 'progression', 'body', 'training-plan-editor']) {
+        assert.match(file(page + '.html'), /<\/header>\s*<nav id="workoutNav"/);
+    }
+    for (const sheet of ['css/session.css', 'css/shell.css']) {
+        const rules = file(sheet).matchAll(/([^{}]+)\{([^{}]*)\}/g);
+        for (const [, selectors, styles] of rules) {
+            if (/\.log-nav|#sessionBar|#restPanel/.test(selectors)) {
+                assert.doesNotMatch(styles, /position:\s*(?:fixed|sticky)/);
+            }
+        }
+    }
+    assert.doesNotMatch(file('app.html'), /id="sessionAction"/);
+});

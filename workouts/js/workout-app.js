@@ -718,7 +718,7 @@ const live = sessionView({
         saving: isSaving, recent: getCoachSeason().latestByExercise
     }),
     save: saveWorkoutProgress, render: renderExercises, finishLift: toggleExerciseDone,
-    finishWorkout: completeWorkout, notify: showNotification, open: openModal, close: closeModal,
+    notify: showNotification, open: openModal, close: closeModal,
     swap: swapExercise
 });
 
@@ -802,6 +802,12 @@ function exportSingleWorkout(log) {
  */
 function setupEventHandlers() {
     live.bind();
+    const tools = document.getElementById('toolsToggle');
+    const quickTools = document.getElementById('quickTools');
+    tools.addEventListener('click', () => {
+        quickTools.hidden = !quickTools.hidden;
+        tools.setAttribute('aria-expanded', String(!quickTools.hidden));
+    });
     coach.bindGuideSettings(document, () => {
         cachedCoachSeason = null;
         renderExercises();
@@ -1094,7 +1100,6 @@ function renderWorkoutExercise(ex, isOptional = false) {
     const exerciseKey = `${isOptional ? 'bonus_' : ''}${currentWorkoutDay}_${ex.exerciseId}`;
     const season = getCoachSeason();
     const guide = isOptional ? null : coach.getLiftGuide(ex.exerciseId, ex, season);
-    const lastSessionSets = season.latestByExercise.get(ex.exerciseId)?.sets;
     const progressionTarget = guide?.target;
     if (progressionTarget) {
         activeProgressionTargets[exerciseKey] = progressionTarget;
@@ -1107,12 +1112,9 @@ function renderWorkoutExercise(ex, isOptional = false) {
 
     const numSets = currentSetCounts[exerciseKey];
     const { volumeLbs } = exerciseMetrics(exerciseKey);
-    let workingIndex = 0;
     const setsHtml = Array.from({ length: numSets }, (_, i) => {
         const savedData = currentExerciseData[exerciseKey]?.[i] || {};
-        const prevSet = lastSessionSets?.[i];
         const isWarmup = savedData.isWarmup ?? (!isOptional && numSets > 1 && i === 0);
-        const targetReps = isWarmup ? null : guide?.reps[workingIndex++];
 
         return generateSetHTML({
             key: exerciseKey,
@@ -1122,12 +1124,7 @@ function renderWorkoutExercise(ex, isOptional = false) {
             weight: savedData.weight,
             isWarmup,
             isEdit: false,
-            isOptional,
-            prevReps: prevSet ? prevSet.reps : null,
-            prevWeight: (prevSet && prevSet.weight > 0) ? Math.round(kgToLbs(prevSet.weight) * 10) / 10 : null,
-            targetReps: targetReps ?? progressionTarget?.repRange.label ?? ex.reps,
-            targetWeight: guide?.targetLbs,
-            hasProgressionTarget: !!progressionTarget
+            isOptional
         });
     }).join('');
 
@@ -1135,7 +1132,8 @@ function renderWorkoutExercise(ex, isOptional = false) {
         isEdit: false,
         isOptional,
         volumeLbs,
-        guideHtml: guide ? coach.renderLiftGuide(guide) : '',
+        guideHtml: guide ? coach.renderLiftGuide(guide, { compact: true })
+            : ex.reps ? `<p class="lift-guide">Target <strong>${escapeHtml(ex.reps)} reps</strong></p>` : '',
         hasProgressionTarget: !!progressionTarget,
         isDone: !!completedExerciseState[exerciseKey],
         isPR: !!exercisePrResults[exerciseKey]?.isPR
@@ -1256,7 +1254,7 @@ function updateExerciseData(input) {
     saveWorkoutProgress();
     const { volumeLbs, workingSets } = exerciseMetrics(key);
     const volume = document.getElementById(`exercise-volume-${key}`);
-    if (volume) volume.textContent = `VOLUME: ${formatLiftVolumeLbs(volumeLbs)} lbs`;
+    if (volume) volume.textContent = volumeLbs ? `${formatLiftVolumeLbs(volumeLbs)} lb total` : '';
     checkExerciseCompletion(key, workingSets);
 }
 
@@ -1271,20 +1269,6 @@ function toggleWarmup(btn) {
     if (mode === 'manual') return;
 
     saveWorkoutProgress();
-    const target = activeProgressionTargets[key];
-    if (!key.startsWith('bonus_')) {
-        const ex = getCurrentWorkout().exercises.find(e => key === currentWorkoutDay + '_' + e.exerciseId);
-        const guide = ex && coach.getLiftGuide(ex.exerciseId, ex, getCoachSeason());
-        const card = document.getElementById('exercise-' + key);
-        let work = 0;
-        card.querySelectorAll('.set-input-group').forEach(row => {
-            const warm = row.querySelector('.warmup-btn').classList.contains('active');
-            const hint = !warm && guide?.reps[work++];
-            row.querySelector('[data-type="reps"]').placeholder = hint || target?.repRange.label || ex?.reps || '–';
-        });
-        const weight = btn.parentElement.querySelector('[data-type="weight"]');
-        if (weight.dataset.work) weight.placeholder = on ? weight.dataset.warmup : weight.dataset.work;
-    }
     checkExerciseCompletion(key);
 }
 
@@ -1454,8 +1438,7 @@ function applyExerciseDoneVisualState(exerciseKey) {
     });
     const doneButton = exerciseEl.querySelector('[data-action="toggle-exercise-done"]');
     if (doneButton) {
-        doneButton.textContent = isDone ? 'EDIT' : 'DONE';
-        doneButton.classList.toggle('is-edit', isDone);
+        doneButton.textContent = isDone ? 'Reopen exercise' : 'Finish exercise early';
     }
 }
 
@@ -1535,7 +1518,7 @@ function checkExerciseCompletion(key, workingSets = collectCurrentExerciseWorkin
     if (status) {
         const label = evaluation.progressEarned ? (target.usesEstimatedMax ? 'New estimated strength best' : 'Increase earned for next session')
             : evaluation.planComplete ? 'Session target met'
-            : evaluation.loggedSets > 0 ? `${evaluation.loggedSets} of ${evaluation.requiredSets} valid working sets. ${evaluation.statusLabel}.` : '';
+            : '';
         if (status.textContent !== label) status.textContent = label;
         status.hidden = !label;
         status.dataset.status = evaluation.progressEarned ? 'increase' : evaluation.planComplete ? 'complete' : 'incomplete';

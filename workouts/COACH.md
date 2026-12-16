@@ -16,7 +16,7 @@ An easier recent workout, ramp set, or back-off set cannot lower the season maxi
 
 ## Lift guides
 
-Both pages enable `useLiftGuides`. The logger shows the last working sets and a goal for each set. Expand **Goal & settings** to review the milestone, history count and device settings.
+Both pages enable `useLiftGuides`. The logger shows the target above the set rows. Expand **Target** or **Return** to review the last working sets, milestone, history count and device settings.
 
 - **Build reps.** Keep a uniform recent load at or above the reference once all required sets reach the bottom of the range. Aim for one additional rep in each set, capped at the upper end. A change in load starts at the bottom of the range again.
 - **Match equipment.** Enter the increment, first available load and optional maximum in pounds, using the weight you actually log. Without a first load, the first increment is the starting point. For example, a first load of 5 lb and an increment of 10 lb give 5, 15, 25 and so on. Normal targets round up to the available setting and respect the maximum. When every required set at a uniform weight reaches the top of the range, the next target takes the higher of the calculated reference and one configured step above that weight. Blank fields leave the equipment grid disabled.
@@ -58,7 +58,7 @@ Each full dashboard render builds one season snapshot. The season total counts r
 
 Both pages supply their full loaded season history, exercise metadata, season start, plan, and unit/date helpers. The app queries the complete season on startup and whenever its start date changes. If the initial read fails, the logger uses a matching local snapshot when available. Without a snapshot it offers Retry. The coach indexes sessions by exercise and reuses prescriptions across cards and stats. Changes to the local day, history, season, training plan, progression plan or catalog invalidate the index. The chart filters the full session list to the last 14 days independently of the shorter confidence window. Workout saves reject future timestamps, and the PR tracker excludes any future-dated historical records.
 
-`service-worker.js` uses cache `seans-log-v41-catalog-REVISION`. App pages, the coach, strength, and records modules, shared styles, and plans use network-first loading with cached offline fallback.
+`service-worker.js` uses cache `seans-log-v42-catalog-REVISION`. App pages, the coach, strength, and records modules, shared styles, and plans use network-first loading with cached offline fallback.
 
 Run the tests from the repository root. They load the logger modules directly and were verified with Node.js 26.13.1.
 

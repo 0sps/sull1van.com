@@ -22,7 +22,7 @@ flowchart LR
     end
 
     subgraph Browser["Browser runtime"]
-        SW["Service Worker<br/>cache seans-log-v41-catalog-REVISION"]
+        SW["Service Worker<br/>cache seans-log-v42-catalog-REVISION"]
         LS["localStorage<br/>catalog + config cache + workout drafts"]
         Charts["Chart.js<br/>body metrics charts"]
     end
@@ -86,7 +86,7 @@ flowchart LR
 | `data.html` | Data explorer/editor/export tool for workout logs. Can edit/delete logs and validate against exercise config. | `exercises/metadata`, `exercises/catalog`, `users/{email}/workouts` |
 | `training-plan-editor.html` | UI for editing the user's training plan config. Saves only `trainingPlan`; does not touch workout logs or in-progress workout state. | `exercises/metadata`, `exercises/catalog`, `users/{email}/config/trainingPlan`, local config cache |
 | `body.html` | Body measurements dashboard, Chart.js visualization, and USAF/PFRA-style scoring tools. | Top-level `bodyMeasurements` collection filtered by `userId` |
-| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v41-catalog-REVISION` |
+| `service-worker.js` | Network-first for pages, scripts, styles, plans and the manifest. Precache the offline exercise library and icon. | Cache Storage `seans-log-v42-catalog-REVISION` |
 | `js/strength.js` | Shared formula classifier and estimated 1RM calculator. Treats `NONE` as rep-only, uses Epley for blank formulas, and uses the actual rep count in estimate calculations. | Exercise metadata and working sets supplied by page callers; no direct Firestore calls |
 | `js/config-loader.js` | Shared plan transactions, per-user cache and bundled seed loading for the logger, dashboard and editor. Editor access requires server confirmation for writes. | User configs and bundled JSON; page-owned cache helpers |
 | `css/base.css` | Shared identical declarations for the logger, progression dashboard, and training-plan editor. Page scopes use zero specificity, and local styles retain their overrides. | No user data |
@@ -261,9 +261,9 @@ Configuration files:
 ## Workout Logging Flow
 
 1. Sign in online and load the plan, catalog and active season. The logger can reuse a matching saved season when offline.
-2. **Start workout** focuses on a single lift. Entering data from the overview also starts the clock. Pauses stop elapsed time and rest. Completing a set starts a 90-second rest by default. Adjust it in 15-second steps or skip it. Focus requests a screen wake lock where supported.
-3. A local draft saves set entries, checked rows, order, swaps, clocks and optional effort and notes. Drafts expire after 48 hours. **Undo** reopens the last checked set and keeps the entered values.
-4. **Swap** ranks alternatives using movement, muscle tags, equipment and recent history. Session swaps stay in the draft. A confirmed plan change uses an online transaction against the loaded plan version. Entered rows must be cleared before a swap.
+2. Enter reps and weight and tap **Log** on the row. The timer starts with your first entry. **Focus mode** shows one exercise at a time. The set count opens exercise order and rest settings. Pauses stop elapsed time and rest. Completing a set starts a 90-second rest by default. Adjust it in 15-second steps or skip it. Focus requests a screen wake lock where supported.
+3. A local draft saves set entries, checked rows, order, swaps, clocks and optional effort and notes. Drafts expire after 48 hours. Tap a checked row’s checkmark to reopen it and keep the values. After auto-advance, **Undo** returns to the previous exercise.
+4. Open the exercise options beside the lift name for History, Coach and set controls. **Swap** ranks alternatives using movement, muscle tags, equipment and recent history. Session swaps stay in the draft. A confirmed plan change uses an online transaction against the loaded plan version. Entered rows must be cleared before a swap.
 5. New scheduled logs can include a session ID, start time, duration in seconds, planned lifts, notes and effort. Older logs and manual entries can omit these fields. The recap compares working sets against earlier sessions and includes new records when present.
 
 ## Training insights and Body
@@ -284,7 +284,7 @@ The JSON export includes the plans, active season, drafts, pending entries and a
 
 ```mermaid
 flowchart TD
-    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v41-catalog-REVISION"]
+    Install["service-worker install"] --> Cache["Cache ASSETS_TO_CACHE in seans-log-v42-catalog-REVISION"]
     Activate["service-worker activate"] --> Cleanup["Remove older seans-log caches"]
     Fetch["fetch event"] --> Shell{"network-first asset?"}
     Shell -->|yes| NetworkFirst["Network first; update cache; fallback to cache"]

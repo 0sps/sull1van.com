@@ -264,10 +264,10 @@ function escapeInlineJsString(value) {
 
 /**
  * Generates HTML for a single set input group.
- * @param {Object} options - { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, prevReps, prevWeight, targetReps, targetWeight, hasProgressionTarget }
+ * @param {Object} options - { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, isOptional, exerciseId }
  */
 function generateSetHTML(options) {
-    const { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, isOptional, prevReps, prevWeight, targetReps, targetWeight, hasProgressionTarget } = options;
+    const { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, isOptional, exerciseId } = options;
     const displayWeightValue = isEdit && weight > 0 ? Math.round(kgToLbs(weight) * 10) / 10 : weight;
     let mode = 'workout';
     if (isEdit) mode = 'edit';
@@ -283,23 +283,17 @@ function generateSetHTML(options) {
         commonAttrs = `data-mode="workout" data-exercise="${escapeAttr(key)}" data-set="${setIdx}"${isOptional ? ' data-optional="true"' : ''}`;
     }
 
-    const repsPlaceholder = targetReps || prevReps || '–';
-    const previous = prevWeight || '–';
-    const weightPlaceholder = isWarmup ? previous : targetWeight ?? previous;
-    const hints = targetWeight == null ? '' : ` data-warmup="${escapeAttr(previous)}" data-work="${escapeAttr(targetWeight)}"`;
-    const inputClass = hasProgressionTarget ? 'set-input progression-target-input' : 'set-input';
-    const check = mode === 'workout' && !isOptional && options.exerciseId;
+    const check = mode === 'workout' && !isOptional && exerciseId;
     const number = setIdx + 1;
     return `
         <div class="set-input-group${check ? ' track-set' : ''}" data-mode="${mode}">
-            ${!setIdx ? '<div class="set-legend" aria-hidden="true"><span>Set</span><span>Type</span><span>Reps</span><span>Weight (lb)</span></div>' : ''}
-            <span class="set-number">${number}</span>
+            ${!setIdx ? '<div class="set-legend" aria-hidden="true"><span>Set</span><span>Reps</span><span>Weight (lb)</span></div>' : ''}
             <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="Toggle warm-up for set ${number}" aria-pressed="${!!isWarmup}" ${commonAttrs}>
-                <span>Warm-up</span><span>Work</span>
+                <span class="set-number">${number}</span><span class="warm-label">Warm-up</span><span class="work-label">Work</span>
             </button>
-            <input type="number" inputmode="numeric" class="${inputClass}" aria-label="Set ${number} reps" placeholder="${escapeAttr(repsPlaceholder)}" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
-            <input type="number" inputmode="decimal" step="any" class="${inputClass}" aria-label="Set ${number} weight in pounds" placeholder="${escapeAttr(weightPlaceholder)}" value="${escapeAttr(displayWeightValue || '')}" data-type="weight"${hints} ${commonAttrs}>
-            ${check ? `<button class="check-set" data-check="${escapeAttr(options.exerciseId)}" data-index="${setIdx}" aria-label="Complete set ${number}" aria-pressed="false">○</button>` : ''}
+            <input type="number" inputmode="numeric" class="set-input" aria-label="Set ${number} reps" placeholder="–" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
+            <input type="number" inputmode="decimal" step="any" class="set-input" aria-label="Set ${number} weight in pounds" placeholder="–" value="${escapeAttr(displayWeightValue || '')}" data-type="weight" ${commonAttrs}>
+            ${check ? `<button class="check-set" data-check="${escapeAttr(exerciseId)}" data-index="${setIdx}" aria-label="Log set ${number}" aria-pressed="false">Log</button>` : ''}
         </div>`;
 }
 
@@ -312,47 +306,40 @@ function generateExerciseHTML(exercise, key, setsHtml, options = {}) {
     const mode = isEdit ? 'edit' : 'workout';
 
     const id = escapeAttr(exercise.id);
-    const name = escapeHtml(String(exercise.name || '').toUpperCase());
-    const headerActions = isEdit ? '' : `
-        <div class="exercise-meta-col">
-            ${!isOptional ? `<button data-swap="${id}">Swap</button><button data-fold="${id}" hidden></button>` : ''}
-            <button class="btn-history" data-exercise-id="${escapeAttr(exercise.id)}">History</button>
-            ${hasProgressionTarget ? `<button class="btn-coach" id="coach-btn-${escapeAttr(key)}" data-exercise-key="${escapeAttr(key)}">Coach</button>` : ''}
-        </div>`;
-
-    const footerActions = isEdit ? `
-        <div class="button-row">
-            <button class="btn btn-secondary btn-small btn-remove-set-style" data-mode="edit" data-ex-idx="${exIdx}">− Remove Set</button>
-            <button class="btn btn-secondary btn-small btn-add-set-style" data-mode="edit" data-ex-idx="${exIdx}">+ Add Set</button>
-            <button class="btn btn-danger btn-small" data-action="remove-exercise" data-ex-idx="${exIdx}">Remove Exercise</button>
-        </div>` : `
-        <div class="button-row">
-            <button class="btn btn-secondary btn-small btn-remove-set-style" data-mode="workout" data-exercise-key="${escapeAttr(key)}" ${numSets <= 1 ? 'disabled' : ''}>− Remove Set</button>
-            <button class="btn btn-secondary btn-small btn-add-set-style" data-mode="workout" data-exercise-key="${escapeAttr(key)}">+ Add Set</button>
-        </div>`;
-
-    const volumeIndicator = isEdit ? '' : `
-        <div class="exercise-volume" id="exercise-volume-${escapeAttr(key)}">VOLUME: ${formatLiftVolumeLbs(volumeLbs)} lbs</div>`;
-
-    const doneAction = isEdit || isOptional ? '' : `
-        <button class="btn btn-exercise-done ${isDone ? 'is-edit' : ''}" data-action="toggle-exercise-done" data-exercise-key="${escapeAttr(key)}" data-exercise-id="${escapeAttr(exercise.id)}">${isDone ? 'EDIT' : 'DONE'}</button>`;
-
-    return `
-        <div class="exercise-item ${isDone ? 'exercise-done' : ''} ${isPR ? 'exercise-pr' : ''}" id="${isEdit ? '' : `exercise-${escapeAttr(key)}`}" data-mode="${mode}">
-            <div class="exercise-header">
-                <div class="exercise-info-col">
-                    <h4 class="exercise-name">${isEdit ? name : `<button class="exercise-name cursor-pointer" data-exercise-id="${id}" title="View instructions">${name}</button>`}</h4>
-                    <p class="exercise-muscles">${escapeHtml((exercise.muscles || []).join(' • '))}</p>
-                </div>
-                ${headerActions}
+    const name = escapeHtml(isEdit ? String(exercise.name || '').toUpperCase() : exercise.name);
+    const keyAttr = escapeAttr(key);
+    const setAttrs = isEdit ? `data-mode="edit" data-ex-idx="${exIdx}"`
+        : `data-mode="workout" data-exercise-key="${keyAttr}"`;
+    const removeSet = `<button class="btn btn-secondary btn-small btn-remove-set-style" ${setAttrs} ${!isEdit && numSets <= 1 ? 'disabled' : ''}>Remove last set</button>`;
+    const addSet = `<button class="btn btn-secondary btn-small btn-add-set-style" ${setAttrs}>+ Add set</button>`;
+    const volume = volumeLbs ? `${formatLiftVolumeLbs(volumeLbs)} lb total` : '';
+    const menu = isEdit ? '' : `
+        <div class="lift-options" id="options-${keyAttr}" hidden>
+            ${exercise.muscles?.length ? `<p>${escapeHtml(exercise.muscles.join(' · '))}</p>` : ''}
+            <div class="exercise-meta-col">
+                ${isOptional ? '' : `<button data-swap="${id}">Swap</button>`}
+                <button class="btn-history" data-exercise-id="${id}">History</button>
+                ${hasProgressionTarget ? `<button class="btn-coach" id="coach-btn-${keyAttr}" data-exercise-key="${keyAttr}">Coach</button>` : ''}
+                ${removeSet}
+                ${isOptional ? `<button data-extra-credit-remove="${id}">Remove exercise</button>` :
+                    `<button data-action="toggle-exercise-done" data-exercise-id="${id}">${isDone ? 'Reopen exercise' : 'Finish exercise early'}</button>`}
             </div>
+        </div>`;
+    return `
+        <div class="exercise-item ${isDone ? 'exercise-done' : ''} ${isPR ? 'exercise-pr' : ''}" id="${isEdit ? '' : `exercise-${keyAttr}`}" data-mode="${mode}">
+            <div class="exercise-header">
+                <h4 class="exercise-name">${isEdit ? name : `<button class="exercise-name cursor-pointer" data-exercise-id="${id}" title="View instructions">${name}</button>`}</h4>
+                ${isEdit || isOptional ? '' : `<button data-fold="${id}" hidden></button>`}
+                ${isEdit ? '' : `<button class="lift-options-toggle" aria-controls="options-${keyAttr}" aria-expanded="false" aria-label="Options for ${escapeAttr(exercise.name)}">•••</button>`}
+            </div>
+            ${menu}
             ${options.guideHtml || ''}
             <div class="sets-grid">${setsHtml}</div>
-            ${volumeIndicator}
-            ${!isEdit && hasProgressionTarget ? `<span id="coach-status-${escapeAttr(key)}" class="exercise-coach-status" role="status" aria-live="polite" hidden></span>` : ''}
-            ${footerActions}
-            ${isOptional ? `<button type="button" class="btn btn-secondary btn-small extra-credit-remove" data-extra-credit-remove="${escapeAttr(exercise.id)}">Remove Exercise</button>` : ''}
-            ${doneAction}
+            ${!isEdit && hasProgressionTarget ? `<span id="coach-status-${keyAttr}" class="exercise-coach-status" role="status" aria-live="polite" hidden></span>` : ''}
+            ${isEdit ? `<div class="button-row">
+                ${removeSet}${addSet}
+                <button class="btn btn-danger btn-small" data-action="remove-exercise" data-ex-idx="${exIdx}">Remove exercise</button>
+            </div>` : `<div class="lift-footer">${addSet}<span class="exercise-volume" id="exercise-volume-${keyAttr}">${volume}</span></div>`}
         </div>`;
 }
 

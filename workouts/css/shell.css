@@ -15,11 +15,10 @@
     --success: #86e4ba;
     --ui: 'DM Sans', system-ui, sans-serif;
     --numbers: 'Space Mono', ui-monospace, monospace;
-    --dock: 0px;
     font: 400 1rem/1.45 var(--ui);
     color: var(--text-primary);
     background: var(--bg-primary);
-    padding-bottom: var(--dock);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     -webkit-text-size-adjust: 100%;
 }
 .log-shell [hidden] { display: none !important; }
@@ -103,7 +102,7 @@
 .log-shell .log-nav .nav-tab.active { color: var(--nav-color); border-color: currentColor; }
 .log-shell .log-nav .nav-tab:hover { color: var(--text-primary); background: var(--bg-tertiary); }
 .log-shell :focus-visible { outline: 2px solid var(--coach); outline-offset: 2px; }
-.log-shell :is(button, a, input, summary, select, textarea) { touch-action: manipulation; scroll-margin-block: 100px calc(180px + var(--dock)); }
+.log-shell :is(button, a, input, summary, select, textarea) { touch-action: manipulation; scroll-margin-block: 16px; }
 .log-shell :is(.panel, .section-card, .modal, .plan-day, .library-exercise, .library-search) { border-radius: 12px; }
 .log-shell :is(.btn, .mode-option, .filter-chip, .unit-btn, .day-selector-item) { border-radius: 8px; }
 .log-shell :is(.btn, .filter-chip, .library-search, .unit-btn, .mode-option) { font-family: var(--ui); font-weight: 600; letter-spacing: 0; }
@@ -112,35 +111,24 @@
 .log-shell .btn-primary:hover { background: #ffab8e; }
 .log-shell button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 760px) {
-    .log-shell { --dock: calc(62px + env(safe-area-inset-bottom, 0px)); }
     .log-shell > .container { padding-top: 12px; }
     .log-shell header { gap: 6px; margin-bottom: 10px; }
     .log-shell .user-info, .log-shell .header-right > a, .log-shell #authButtons > a { display: none; }
     .log-shell .header-right { gap: 5px; }
     .log-shell .header-right .btn, .log-shell .header-right .sync-status { font-size: .75rem; padding: 7px; }
     .log-shell .log-nav {
-        position: fixed;
-        z-index: 80;
-        inset: auto 0 0;
-        margin: 0;
-        background: #121518;
-        border: 0;
-        border-top: 1px solid var(--border);
-        padding: 0 0 env(safe-area-inset-bottom, 0px);
-        overflow: visible;
         gap: 0;
+        margin: 0 -5px 18px;
     }
     .log-shell .log-nav .nav-tab {
-        min-width: 0;
-        min-height: 61px;
-        flex: 1 1 0;
-        flex-direction: column;
-        font-size: clamp(.65rem, 2.9vw, .79rem);
-        gap: 5px;
-        padding: 6px 0;
-        border-bottom: 0;
-        border-top: 2px solid transparent;
+        flex: 1 0 auto;
+        min-width: 44px;
+        min-height: 44px;
+        font-size: clamp(.75rem, 3.45vw, .91rem);
+        padding: 0 2px;
+        border-bottom-width: 2px;
     }
+    .log-shell .log-nav svg { display: none; }
     .log-shell .log-nav .nav-tab:focus-visible { outline-offset: -3px; }
     .log-shell :is(input, textarea, select) { font-size: 1rem; }
     .log-shell .modal-overlay .modal { width: 95%; max-height: 88dvh; padding: 16px; }

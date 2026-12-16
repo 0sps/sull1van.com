@@ -525,16 +525,6 @@ body { min-height: 100vh; }
 
 /* Component Specific */
 
-.sticky-bottom-actions {
-    position: sticky;
-    bottom: -32px;
-    background: var(--bg-secondary);
-    padding-top: 16px;
-    margin-top: 0;
-    border-top: 1px solid var(--border);
-    z-index: 10;
-}
-
 .edit-exercise-picker summary {
     width: 100%;
 }
@@ -908,28 +898,6 @@ body { min-height: 100vh; }
     margin-top: 24px;
 }
 
-.extra-credit > summary {
-    padding: 12px 16px;
-    border: 1px solid var(--border);
-    background: var(--bg-tertiary);
-    cursor: pointer;
-    color: var(--text-primary);
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.3rem;
-    letter-spacing: 1px;
-}
-
-.extra-credit > summary:hover {
-    border-color: var(--accent-primary);
-}
-
-.extra-credit-optional {
-    margin-inline-start: 8px;
-    color: var(--text-secondary);
-    font-size: 0.8em;
-    font-weight: 400;
-}
-
 .extra-credit-content {
     padding-top: 16px;
 }
@@ -961,11 +929,6 @@ body { min-height: 100vh; }
     font-family: 'Bebas Neue', sans-serif;
     font-size: 1rem;
     letter-spacing: 1px;
-}
-
-.extra-credit-remove {
-    width: 100%;
-    margin-top: 8px;
 }
 
 .complete-workout-section {

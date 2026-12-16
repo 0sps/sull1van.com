@@ -44,7 +44,7 @@
                     <span id="syncIcon">✓</span>
                     <span id="syncText">Synced</span>
                 </div>
-                <button class="btn btn-secondary btn-logout" onclick="logout()">Log out</button>
+                <button class="btn btn-secondary" id="toolsToggle" aria-controls="quickTools" aria-expanded="false">Tools</button>
             </div>
             <div class="current-date">
                 <div class="day-name" id="currentDayName"></div>
@@ -54,10 +54,11 @@
         <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
 
         <div id="offlineStatus" hidden></div>
-        <div class="quick-tools">
+        <div class="quick-tools" id="quickTools" hidden>
             <button onclick="openManualLogModal()">+ Manual log</button>
             <button id="seasonSettingsBtn" onclick="openSeasonModal()">Season</button>
-            <button id="statsDashboardBtn" onclick="toggleStatsDashboard()" aria-expanded="false" aria-controls="statsDashboardWrapper">Momentum ▾</button>
+            <button id="statsDashboardBtn" onclick="toggleStatsDashboard()" aria-expanded="false" aria-controls="statsDashboardWrapper">Momentum</button>
+            <button class="btn-logout" onclick="logout()">Log out</button>
         </div>
         <div id="statsDashboardWrapper" class="stats-dashboard-wrapper">
             <div class="momentum-shell">
@@ -95,26 +96,25 @@
                 <div class="workout-area">
                     <div class="section-card" id="workoutCard">
                         <div class="workout-header">
-                            <div onclick="switchWorkout()" class="workout-title-link">
-                                <div class="workout-day-badge" id="workoutDayBadge">DAY 1</div>
-                                <h2 class="workout-name" id="workoutName">PUSH A</h2>
-                                <p class="workout-meta" id="workoutMeta">Upper Chest & Shoulder Width • 12 Sets Total
-                                </p>
+                            <div>
+                                <button class="day-switch" onclick="switchWorkout()" aria-label="Switch workout day">
+                                    <span id="workoutDayBadge"></span>
+                                </button>
+                                <h2 class="workout-name" id="workoutName"></h2>
                             </div>
-                            <button class="btn btn-secondary btn-small" onclick="switchWorkout()">Switch Day</button>
+                            <button id="sessionMode" hidden>Focus mode</button>
                         </div>
+                        <p class="workout-meta" id="workoutMeta"></p>
                         <section id="sessionHead" hidden>
-                            <div class="session-clock">
+                            <div class="session-meter">
+                                <button id="orderToggle" aria-controls="orderPanel" aria-expanded="false" aria-label="Exercise order and rest time">
+                                    <span id="progressText"></span>
+                                </button>
+                                <progress id="sessionProgress" aria-labelledby="progressText"></progress>
                                 <time id="elapsed" hidden></time>
                                 <button id="pauseClock" hidden>Pause</button>
-                                <button id="sessionMode">Start workout</button>
                             </div>
-                            <div class="session-meter">
-                                <label id="progressText" for="sessionProgress"></label>
-                                <progress id="sessionProgress"></progress>
-                            </div>
-                            <details id="orderPanel">
-                                <summary>Exercises &amp; rest</summary>
+                            <div id="orderPanel" hidden>
                                 <div id="liftList"></div>
                                 <label>Rest after each set
                                     <select id="restLength">
@@ -123,11 +123,11 @@
                                         <option value="180">3 min</option><option value="300">5 min</option>
                                     </select>
                                 </label>
-                            </details>
+                            </div>
                         </section>
                         <div id="exerciseList"></div>
                         <details id="extraCredit" class="extra-credit" hidden>
-                            <summary id="extraCreditSummary">Extra credit<span class="extra-credit-optional">Optional</span></summary>
+                            <summary id="extraCreditSummary">Extra exercises</summary>
                             <div class="extra-credit-content">
                                 <div id="extraCreditExercises"></div>
                                 <div id="extraCreditPicks"></div>
@@ -152,14 +152,13 @@
                             </div>
                             <div class="bar-row">
                                 <button id="repeatSet">Repeat last</button>
-                                <button id="sessionAction"></button>
+                                <button id="nextLift" hidden>Next exercise</button>
                                 <button id="undoSet" aria-label="Undo last completed set">Undo</button>
                             </div>
                             <div id="upNext"></div>
                         </div>
                         <div class="complete-workout-section">
-                            <button class="btn btn-primary" id="completeWorkoutBtn" onclick="completeWorkout()">COMPLETE
-                                WORKOUT</button>
+                            <button class="btn btn-primary" id="completeWorkoutBtn" onclick="completeWorkout()">Finish workout</button>
                         </div>
                     </div>
                 </div>
@@ -200,13 +199,16 @@
                 <div id="fullHistory"></div>
             </div>
         </div>
-        <footer class="session-tools">
-            <a class="btn btn-secondary btn-small" href="training-plan-editor.html">Edit training plan</a>
-            <button class="btn btn-secondary btn-small" onclick="openForceSyncModal()">Sync options</button>
-            <button class="btn btn-secondary btn-small" id="exportBackupBtn">Export backup</button>
-            <button class="btn btn-secondary btn-small" onclick="exportToCSV()">Season CSV</button>
-            <button class="btn btn-secondary btn-small btn-delete" onclick="openDeleteSetModal()">Delete sets</button>
-        </footer>
+        <details class="more-tools">
+            <summary>Plan, backups &amp; data</summary>
+            <div class="session-tools">
+                <a class="btn btn-secondary btn-small" href="training-plan-editor.html">Edit training plan</a>
+                <button class="btn btn-secondary btn-small" onclick="openForceSyncModal()">Sync options</button>
+                <button class="btn btn-secondary btn-small" id="exportBackupBtn">Export backup</button>
+                <button class="btn btn-secondary btn-small" onclick="exportToCSV()">Season CSV</button>
+                <button class="btn btn-secondary btn-small btn-delete" onclick="openDeleteSetModal()">Delete sets</button>
+            </div>
+        </details>
     </div>
     <div class="modal-overlay" id="swapModal" aria-labelledby="swapTitle">
         <div class="modal">
@@ -318,7 +320,7 @@
             </details>
             <p id="editExercisePickerStatus" class="text-muted-xs" role="status" aria-live="polite"></p>
             <div id="editExerciseList" class="m-b-24"></div>
-            <div class="modal-actions sticky-bottom-actions">
+            <div class="modal-actions">
                 <button class="btn btn-primary btn-flex-2" id="saveEditsBtn" onclick="saveEditedWorkout()">SAVE
                     EDITS</button>
                 <button class="btn btn-secondary btn-delete btn-flex-1" onclick="closeEditModal()">DISCARD

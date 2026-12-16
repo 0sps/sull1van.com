@@ -226,13 +226,13 @@ test('one input updates draft, volume and working sets once, with no DOM rescan'
     assert.equal(saved.length, 5);
     assert.equal(checks.length, 5);
     assert.equal(saved.at(-1).lift[1].weight, '22.5');
-    assert.equal(volume.textContent, 'VOLUME: 230 lbs');
+    assert.equal(volume.textContent, '230 lb total');
     assert.equal(checks.at(-1).length, 2);
     assert.equal(checks.at(-1)[0].weight, c.lbsToKg(22.5));
     assert.ok(Number.isNaN(checks.at(-1)[1].reps));
     type(1, 'weight', '');
     assert.ok(Number.isNaN(checks.at(-1)[0].weight));
-    assert.equal(volume.textContent, 'VOLUME: 50 lbs');
+    assert.equal(volume.textContent, '50 lb total');
     type(0, 'reps', '10', true);
     assert.equal(checks.at(-1)[0].reps, 10);
     assert.equal(saved.at(-1).bonus_lift[0].isWarmup, false);

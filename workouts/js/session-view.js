@@ -12,9 +12,15 @@ const openSet = (ctx, ex) => {
     return -1;
 };
 
-export function sessionView({ read, save, render, finishLift, finishWorkout, notify, open, close, swap }) {
-    let interval, lock, requesting = false, candidate, choices;
-    const name = id => read().catalog[id]?.name || id;
+export function sessionView({ read, save, render, finishLift, notify, open, close, swap }) {
+    let interval, lock, requesting = false, candidate, choices, controls;
+
+    function disclose(button, expanded) {
+        byId(button.getAttribute('aria-controls')).hidden = !expanded;
+        button.setAttribute('aria-expanded', String(expanded));
+    }
+
+    const name = (ctx, id) => ctx.catalog[id]?.name || id;
     const isVisible = () => !document.hidden && byId('workoutTab').style.display !== 'none';
     const keepAwake = () => {
         const { state } = read();
@@ -87,21 +93,28 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         const focused = !!(active && state.focused && isVisible());
         document.body.classList.toggle('in-session', focused);
         byId('sessionHead').hidden = !active;
-        byId('sessionBar').hidden = !state.startedAt || !active;
+        // Retain the controls when rendering replaces the exercise cards.
+        controls ||= byId('sessionBar');
+        if (!controls.isConnected) byId('sessionDetails').before(controls);
+        controls.hidden = !state.startedAt || !active;
         byId('sessionDetails').hidden = !active;
         byId('completeWorkoutBtn').hidden = !active;
         refreshClock();
-        if (!active) return;
+        if (!active) {
+            byId('sessionMode').hidden = true;
+            return;
+        }
         const activeId = active.exerciseId;
         state.active = activeId;
         const pending = lifts.filter(ex => !done(ctx, ex.exerciseId));
-        byId('completeWorkoutBtn').hidden = !pending.length && !!state.startedAt;
+        byId('sessionMode').hidden = !focused && !pending.length;
         const total = lifts.reduce((n, ex) => n + count(ctx, ex), 0);
         const logged = lifts.reduce((n, ex) => n + checked(ctx, ex.exerciseId).filter(i => i < count(ctx, ex)).length, 0);
-        byId('progressText').textContent = `${logged} / ${total} sets · ${lifts.length - pending.length} / ${lifts.length} lifts`;
+        byId('progressText').textContent = `${logged} of ${total} sets`;
+        byId('orderToggle').setAttribute('aria-label', `${logged} of ${total} sets. Exercise order and rest time`);
         byId('sessionProgress').max = total;
         byId('sessionProgress').value = logged;
-        byId('sessionMode').textContent = focused ? 'Overview' : state.startedAt ? 'Focus' : 'Start workout';
+        byId('sessionMode').textContent = focused ? 'All exercises' : 'Focus mode';
         byId('pauseClock').hidden = !state.startedAt;
         byId('pauseClock').textContent = state.pausedAt ? 'Resume' : 'Pause';
         byId('elapsed').hidden = !state.startedAt;
@@ -111,26 +124,27 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         const index = lifts.indexOf(active);
         const next = [...lifts.slice(index + 1), ...lifts.slice(0, index)].find(ex => !done(ctx, ex.exerciseId));
         if (!pending.length) byId('restPanel').hidden = true;
-        byId('upNext').textContent = next ? 'Next · ' + name(next.exerciseId) : pending.length ? 'Last lift' : 'All lifts complete';
+        byId('upNext').hidden = !focused || !next;
+        byId('upNext').textContent = next ? 'Next · ' + name(ctx, next.exerciseId) : '';
         const openIndex = openSet(ctx, active);
         byId('repeatSet').hidden = openIndex < 1 || done(ctx, activeId);
-        byId('undoSet').hidden = !state.lastSet;
-        byId('sessionAction').textContent = state.pausedAt ? 'Resume workout' :
-            !pending.length ? 'Finish workout' : done(ctx, activeId) ? 'Next lift' :
-            openIndex < 0 ? 'Finish lift' : 'Complete set ' + (openIndex + 1);
+        byId('undoSet').hidden = !state.lastSet || (state.lastSet.id === activeId && !done(ctx, activeId));
+        byId('nextLift').hidden = !focused || !done(ctx, activeId) || !next;
+        if (!pending.length) byId('sessionDetails').before(controls);
         byId('liftList').innerHTML = lifts.map(({ exerciseId: id }, i) =>
-            `<div><button data-focus-lift="${escapeAttr(id)}" class="${id === activeId ? 'current' : ''}">${done(ctx, id) ? '✓' : i+1} · ${escapeHtml(name(id))}</button>
-            <button data-move="-1" data-index="${i}" aria-label="Move ${escapeAttr(name(id))} up" ${!i ? 'disabled' : ''}>↑</button>
-            <button data-move="1" data-index="${i}" aria-label="Move ${escapeAttr(name(id))} down" ${i === lifts.length-1 ? 'disabled' : ''}>↓</button></div>`).join('');
+            `<div><button data-focus-lift="${escapeAttr(id)}" class="${id === activeId ? 'current' : ''}">${done(ctx, id) ? '✓' : i+1} · ${escapeHtml(name(ctx, id))}</button>
+            <button data-move="-1" data-index="${i}" aria-label="Move ${escapeAttr(name(ctx, id))} up" ${!i ? 'disabled' : ''}>↑</button>
+            <button data-move="1" data-index="${i}" aria-label="Move ${escapeAttr(name(ctx, id))} down" ${i === lifts.length-1 ? 'disabled' : ''}>↓</button></div>`).join('');
         for (const ex of lifts) {
             const id = ex.exerciseId;
             const card = byId('exercise-' + day + '_' + id);
             if (!card) continue;
             const finished = done(ctx, id);
             card.hidden = focused && id !== activeId;
-            card.classList.toggle('selected-lift', id === activeId && !!state.startedAt);
+            if (id === activeId && pending.length && controls.parentElement !== card) card.append(controls);
             const collapsed = finished && !focused && !state.expanded?.[id];
             card.classList.toggle('folded', collapsed);
+            if (collapsed) disclose(card.querySelector('.lift-options-toggle'), false);
             const fold = card.querySelector('[data-fold]');
             fold.hidden = !finished || focused;
             fold.textContent = collapsed ? 'Show sets' : 'Collapse';
@@ -140,8 +154,9 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
                 const marked = checks.includes(i);
                 const btn = row.querySelector('[data-check]');
                 btn.setAttribute('aria-pressed', String(marked));
-                btn.setAttribute('aria-label', (marked ? 'Undo' : 'Complete') + ' set ' + (i+1));
-                btn.textContent = marked ? '✓' : '○';
+                btn.setAttribute('aria-label', (marked ? 'Undo' : 'Log') + ' set ' + (i+1));
+                btn.textContent = marked ? '✓' : 'Log';
+                btn.disabled = finished && !marked;
                 row.classList.toggle('marked', marked);
                 row.classList.toggle('current-set', !finished && !!state.startedAt && id === activeId && i === openIndex);
                 row.querySelectorAll('input, .warmup-btn').forEach(el => { el.disabled = marked || finished; });
@@ -218,7 +233,10 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         }
         save();
         sync();
-        if (state.focused && state.active !== id) byId('workoutCard').scrollIntoView();
+        if (state.focused && state.active !== id) {
+            byId('workoutCard').scrollIntoView();
+            byId('exercise-' + keyFor(ctx, state.active)).querySelector('.exercise-name button')?.focus({ preventScroll: true });
+        }
         if (ctx.workout.exercises.every(row => done(ctx, row.exerciseId))) {
             byId('sessionDetails').open = true;
             byId('sessionDetails').scrollIntoView({ block: 'center' });
@@ -259,7 +277,7 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         byId('swapEquipment').innerHTML = '<option value="">All equipment</option>' +
             equipment.map(value => `<option>${escapeHtml(value)}</option>`).join('');
         byId('swapSearch').value = '';
-        byId('swapTitle').textContent = 'Swap ' + name(ex.exerciseId);
+        byId('swapTitle').textContent = 'Swap ' + name(ctx, ex.exerciseId);
         byId('swapPermanent').checked = false;
         byId('swapPermanent').disabled = ctx.resumed;
         drawChoices();
@@ -274,10 +292,14 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         const lifts = workout.exercises;
         const active = lifts.find(ex => ex.exerciseId === state.active);
         const d = button.dataset;
+        if (button.matches('.lift-options-toggle, #orderToggle')) {
+            disclose(button, button.getAttribute('aria-expanded') !== 'true');
+            return;
+        }
         if (d.replacement) {
             const permanent = byId('swapPermanent').checked && d.replacement !== candidate.originalId;
-            if (permanent && !window.confirm('Replace ' + name(candidate.originalId || candidate.exerciseId) +
-                ' with ' + name(d.replacement) + ' in every ' + workout.name + ' workout in your saved plan?')) return;
+            if (permanent && !window.confirm('Replace ' + name(ctx, candidate.originalId || candidate.exerciseId) +
+                ' with ' + name(ctx, d.replacement) + ' in every ' + workout.name + ' workout in your saved plan?')) return;
             byId('swapList').inert = true;
             try {
                 await swap(candidate, d.replacement, permanent);
@@ -290,7 +312,7 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         if (!active) return;
         if (d.swap) return choose(lifts.find(ex => ex.exerciseId === d.swap));
         if (d.focusLift) {
-            byId('orderPanel').open = false;
+            disclose(byId('orderToggle'), false);
             return select(d.focusLift);
         }
         if (d.move) {
@@ -312,15 +334,8 @@ export function sessionView({ read, save, render, finishLift, finishWorkout, not
         } else if (button.id === 'pauseClock') pauseClock(state);
         else if (button.id === 'undoSet' && state.lastSet) return mark(state.lastSet.id, state.lastSet.i);
         else if (button.id === 'repeatSet') return repeat(active);
-        else if (button.id === 'sessionAction') {
-            if (state.pausedAt) pauseClock(state);
-            else if (done(ctx, active.exerciseId)) {
-                if (lifts.every(ex => done(ctx, ex.exerciseId))) return finishWorkout();
-                nextLift(active.exerciseId);
-            } else {
-                const i = openSet(ctx, active);
-                return i < 0 ? toggleLift(active.exerciseId) : mark(active.exerciseId, i);
-            }
+        else if (button.id === 'nextLift') {
+            nextLift(active.exerciseId);
         } else if (d.rest) {
             const now = state.pausedAt || Date.now();
             state.restUntil = d.rest === 'skip' ? 0 : Math.max(now, state.restUntil + Number(d.rest)*1000);

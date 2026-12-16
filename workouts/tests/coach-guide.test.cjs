@@ -155,3 +155,13 @@ test('today’s focus distinguishes a rep-only day from a rest day', () => {
     page.updateStats();
     assert.equal(nodes.coachFocusValue.textContent, 'RECOVERY DAY');
 });
+
+test('the logger puts the target in the summary and keeps history and settings inside', () => {
+    const { coach, guide } = fixture([log(24, [9, 8]), log(28, [10, 9])]);
+    const html = coach.renderLiftGuide(guide(), { compact: true });
+    const [summary, expanded] = html.split('</summary>');
+    assert.match(summary, /<details>\s*<summary>.*Target.*95 lb · 11, 10 reps/);
+    assert.doesNotMatch(summary, /Last|stepLbs/);
+    assert.match(expanded, /Last.*95 lb × 10, 9/);
+    assert.match(expanded, /name="stepLbs"/);
+});
