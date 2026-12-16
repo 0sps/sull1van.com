@@ -890,12 +890,6 @@ function setupEventHandlers() {
     extraCreditSearch.addEventListener('input', renderExtraCreditLibrary);
     document.getElementById('extraCreditLibrary').addEventListener('toggle', renderExtraCreditLibrary);
 
-    document.getElementById('viewAllLogs').addEventListener('click', () => {
-        const historyTab = document.querySelector('[data-tab="history"]');
-        historyTab.click();
-        historyTab.focus();
-        historyTab.scrollIntoView({ block: 'nearest' });
-    });
     document.getElementById('librarySearch').addEventListener('input', renderLibrary);
 }
 
@@ -945,7 +939,7 @@ async function init() {
 
 function updateCurrentDate() {
     const now = new Date();
-    document.getElementById('currentDayName').textContent = dayNames[now.getDay()];
+    document.getElementById('currentDayName').textContent = dayNames[now.getDay()].toUpperCase();
     document.getElementById('currentDateFull').textContent = formatDate(now);
 }
 
@@ -965,36 +959,18 @@ function updateWorkoutDisplay(clearProgress = false) {
         loadWorkoutProgress();
     }
     const workout = getCurrentWorkout();
+    const isRest = workout.exercises.length === 0;
     document.getElementById('workoutDayBadge').textContent = resumedDraft ? 'IN PROGRESS' : getWorkoutDayBadge(currentWorkoutDay);
     document.getElementById('workoutName').textContent = workout.name;
-    document.getElementById('workoutMeta').textContent = workout.subtitle;
+    const totalSets = workout.exercises.reduce((sum, ex) => sum + (ex.sets || 0), 0);
+    document.getElementById('workoutMeta').textContent = isRest ? workout.subtitle : `${workout.subtitle} • ${totalSets} Sets Total`;
     renderExercises();
-}
-
-function updateWorkoutProgress(workout = getCurrentWorkout()) {
-    const total = workout.exercises.length;
-    document.getElementById('workoutProgress').hidden = !total;
-    document.getElementById('completeWorkoutBtn').hidden = !total;
-    if (!total) return;
-
-    let done = 0, sets = 0;
-    for (const ex of workout.exercises) {
-        const key = `${currentWorkoutDay}_${ex.exerciseId}`;
-        if (completedExerciseState[key]) done++;
-        sets += Number(currentSetCounts[key] || ex.sets);
-    }
-    const bar = document.getElementById('exerciseProgress');
-    bar.max = total;
-    bar.value = done;
-    document.getElementById('progressLabel').textContent =
-        `${done} of ${total} exercise${total === 1 ? '' : 's'} done · ${sets} set${sets === 1 ? '' : 's'}`;
 }
 
 function renderExercises() {
     const container = document.getElementById('exerciseList');
     const workout = getCurrentWorkout();
     const isRest = workout.exercises.length === 0;
-    updateWorkoutProgress(workout);
     Object.keys(activeProgressionTargets).forEach(key => delete activeProgressionTargets[key]);
 
     if (isRest) {
@@ -1175,19 +1151,27 @@ function updateExerciseData(input) {
 }
 
 function toggleWarmup(btn) {
-    const { mode, exercise: key, set: idx } = btn.dataset;
-    const rows = mode === 'manual' ? manualLogData : currentExerciseData;
-    const on = btn.classList.toggle('active');
-    btn.setAttribute('aria-pressed', String(on));
-    rows[key] ??= {};
-    rows[key][idx] ??= {};
-    rows[key][idx].isWarmup = on;
-    if (mode === 'manual') return;
+    const mode = btn.dataset.mode;
+    const key = btn.dataset.exercise, idx = parseInt(btn.dataset.set);
 
-    const weight = btn.parentElement.querySelector('[data-type="weight"]');
-    if (weight.dataset.work) weight.placeholder = on ? weight.dataset.warmup : weight.dataset.work;
+    if (mode === 'manual') {
+        if (!manualLogData[key]) manualLogData[key] = {};
+        if (!manualLogData[key][idx]) manualLogData[key][idx] = {};
+        btn.classList.toggle('active');
+        const on = btn.classList.contains('active');
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        manualLogData[key][idx].isWarmup = on;
+        return;
+    }
+
+    if (!currentExerciseData[key]) currentExerciseData[key] = {};
+    if (!currentExerciseData[key][idx]) currentExerciseData[key][idx] = {};
+    btn.classList.toggle('active');
+    const on = btn.classList.contains('active');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    currentExerciseData[key][idx].isWarmup = on;
     checkExerciseCompletion(key);
-    saveWorkoutProgress();
+    saveWorkoutProgress(); // Save to localStorage
 }
 
 function addSet(exerciseKey) {
@@ -1366,7 +1350,6 @@ function toggleExerciseDone(exerciseKey, exerciseId) {
         delete completedExerciseState[exerciseKey];
         delete exercisePrResults[exerciseKey];
         applyExerciseDoneVisualState(exerciseKey);
-        updateWorkoutProgress();
         saveWorkoutProgress();
         return;
     }
@@ -1398,7 +1381,6 @@ function toggleExerciseDone(exerciseKey, exerciseId) {
     completedExerciseState[exerciseKey] = true;
     exercisePrResults[exerciseKey] = result;
     applyExerciseDoneVisualState(exerciseKey);
-    updateWorkoutProgress();
     saveWorkoutProgress();
 
     if (result.isPR) {
@@ -2323,33 +2305,28 @@ function updateStats() {
 
 function renderPlanView() {
     const container = document.getElementById('planDays');
-    const days = (trainingPlanData.schedule || []).map((_, idx) => getWorkoutData(idx));
-    const workouts = days.filter(day => day.exercises.length);
-    const sets = workouts.flatMap(day => day.exercises).reduce((sum, ex) => sum + Number(ex.sets), 0);
-    const count = (n, label) => `${n} ${label}${n === 1 ? '' : 's'}`;
-    document.getElementById('planTitle').textContent = trainingPlanData.name || 'Training Plan';
-    document.getElementById('planSummary').textContent = `${count(days.length, 'day')} · ${count(workouts.length, 'workout')} · ${count(sets, 'planned set')}`;
-    container.innerHTML = days.map((workout, idx) => {
+    container.innerHTML = (trainingPlanData.schedule || []).map((_, idx) => {
+        const workout = getWorkoutData(idx);
         const isRest = workout.exercises.length === 0;
         const label = trainingPlanData.cycleLengthDays
             ? `Cycle Day ${idx + 1}`
             : `${dayNames[idx]}${isRest ? ' (Off)' : ''}`;
         return `
         <div class="plan-day" id="plan-${idx}">
-            <button class="plan-day-header" aria-expanded="false" onclick="togglePlanDay('${idx}')">
-                <span>
-                    <span class="plan-day-title">${isRest ? 'REST DAY' : `DAY ${getWorkoutDayNumber(idx)} - ${escapeHtml(workout.name)}`}</span>
-                    <span class="plan-day-subtitle">${escapeHtml(label)} • ${escapeHtml(workout.subtitle)}</span>
-                </span>
-                <span class="toggle-arrow" aria-hidden="true">▾</span>
-            </button>
+            <div class="plan-day-header" onclick="togglePlanDay('${idx}')">
+                <div>
+                    <div class="plan-day-title">${isRest ? 'REST DAY' : `DAY ${getWorkoutDayNumber(idx)} - ${escapeHtml(workout.name)}`}</div>
+                    <div class="plan-day-subtitle">${escapeHtml(label)} • ${escapeHtml(workout.subtitle)}</div>
+                </div>
+                <span class="toggle-arrow">▼</span>
+            </div>
             <div class="plan-day-exercises">
                 ${isRest ? '<p class="text-muted m-t-12">Complete rest or light activity</p>' : workout.exercises.map(ex => {
             const exercise = getExerciseForUI(ex.exerciseId);
             return `
                     <div class="plan-exercise">
                         <div class="plan-exercise-row">
-                            <button class="cursor-pointer text-bold exercise-name-col" onclick="showInstructions('${escapeInlineJsString(exercise.id)}')">${escapeHtml(exercise.name)}</button>
+                            <span class="cursor-pointer text-bold exercise-name-col" onclick="showInstructions('${escapeInlineJsString(exercise.id)}')">${escapeHtml(exercise.name)}</span>
                             <span class="text-accent exercise-stats-col">${escapeHtml(ex.sets)} × ${escapeHtml(ex.reps)}</span>
                         </div>
                     </div>`;
@@ -2359,21 +2336,18 @@ function renderPlanView() {
     }).join('');
 }
 
-function togglePlanDay(day) {
-    const panel = document.getElementById(`plan-${day}`);
-    panel.querySelector('button').setAttribute('aria-expanded', String(panel.classList.toggle('expanded')));
-}
+function togglePlanDay(day) { document.getElementById(`plan-${day}`).classList.toggle('expanded'); }
 
 let renderedLibrary;
 function renderLibrary() {
     const index = getExerciseIndex();
-    const term = document.getElementById('librarySearch').value.trim().toLowerCase();
+    const term = document.getElementById('librarySearch').value.toLowerCase();
     if (renderedLibrary?.catalog === exercisesData && renderedLibrary.filter === activeFilter) {
         if (renderedLibrary.term === term) return;
     } else {
         document.getElementById('muscleFilter').innerHTML = `
-            <button aria-pressed="${!activeFilter}" class="filter-chip ${!activeFilter ? 'active' : ''}" onclick="filterLibrary(null)">All</button>
-            ${index.categories.map(cat => `<button aria-pressed="${activeFilter === cat}" class="filter-chip ${activeFilter === cat ? 'active' : ''}" onclick="filterLibrary('${escapeInlineJsString(cat)}')">${escapeHtml(cat)}</button>`).join('')}`;
+            <span class="filter-chip ${!activeFilter ? 'active' : ''}" onclick="filterLibrary(null)">All</span>
+            ${index.categories.map(cat => `<span class="filter-chip ${activeFilter === cat ? 'active' : ''}" onclick="filterLibrary('${escapeInlineJsString(cat)}')">${escapeHtml(cat)}</span>`).join('')}`;
     }
     renderedLibrary = { catalog: exercisesData, filter: activeFilter, term };
     const filtered = index.entries.filter(row =>
@@ -2381,15 +2355,12 @@ function renderLibrary() {
         (row.name.includes(term) || row.muscles.some(muscle => muscle.includes(term)))
     );
 
-    document.getElementById('libraryResults').textContent = filtered.length
-        ? `${filtered.length} exercise${filtered.length === 1 ? '' : 's'}`
-        : 'No matching exercises. Try another search or choose All.';
     document.getElementById('libraryGrid').innerHTML = filtered.map(({ id, data: ex }) => `
-        <button class="library-exercise" onclick="showExerciseInfo('${escapeInlineJsString(id)}')">
-            <span class="library-exercise-name">${escapeHtml(ex.name)}</span>
-            <span class="library-exercise-muscles">${escapeHtml(ex.muscles.join(' • '))}</span>
+        <div class="library-exercise" onclick="showExerciseInfo('${escapeInlineJsString(id)}')">
+            <h4 class="library-exercise-name">${escapeHtml(ex.name)}</h4>
+            <p class="library-exercise-muscles">${escapeHtml(ex.muscles.join(' • '))}</p>
             <span class="library-exercise-category">${escapeHtml(ex.category)}</span>
-        </button>`).join('');
+        </div>`).join('');
 }
 
 function filterLibrary(category) { activeFilter = category; renderLibrary(); }
@@ -2421,10 +2392,10 @@ function switchWorkout() {
             : `${dayNames[idx]} - ${isRest ? 'Rest' : `Day ${getWorkoutDayNumber(idx)}`}`;
         const isCurrent = draft ? resumedDraft?.key === draft.key : !resumedDraft && idx === currentWorkoutDay;
         return `
-        <button aria-pressed="${isCurrent}" class="day-selector-item ${isCurrent ? 'active' : ''}" onclick="selectWorkoutDay(${idx})">
-            <span class="exercise-name text-lg">${escapeHtml(workout.name)}</span>
-            ${label ? `<span class="text-muted-xs">${escapeHtml(label)}</span>` : ''}
-        </button>`;
+        <div class="day-selector-item ${isCurrent ? 'active' : ''}" onclick="selectWorkoutDay(${idx})">
+            <div class="exercise-name text-lg">${escapeHtml(workout.name)}</div>
+            ${label ? `<div class="text-muted-xs">${escapeHtml(label)}</div>` : ''}
+        </div>`;
     }).join('');
     openModal('switchModal');
 }
@@ -2449,45 +2420,38 @@ function toggleStatsDashboard() {
 }
 
 function setupTabs() {
-    const tabs = Array.from(document.querySelectorAll('.nav-tab[data-tab]'));
-    function showTab(tab) {
-        const name = tab.dataset.tab;
-        for (const item of tabs) {
-            item.classList.toggle('active', item === tab);
-            if (item === tab) item.setAttribute('aria-current', 'page');
-            else item.removeAttribute('aria-current');
-            document.getElementById(`${item.dataset.tab}Tab`).style.display = item === tab ? 'block' : 'none';
-        }
-        if (name === 'library') renderLibrary();
-        if (name === 'history') renderFullHistory();
-    }
-
-    function followHash() {
-        const name = window.location.hash.slice(1);
-        showTab(tabs.find(tab => tab.dataset.tab === name) || tabs[0]);
-    }
-
-    for (const tab of tabs) {
+    document.querySelectorAll('.nav-tab[data-tab]').forEach(tab => {
         tab.addEventListener('click', () => {
-            const name = tab.dataset.tab;
-            if (name === 'workout') {
+            const tabName = tab.dataset.tab;
+            if (tabName === 'workout') {
                 if (isSaving) return;
                 updateCurrentDate();
-                const today = WorkoutDate.getScheduleDayIndex(trainingPlanData);
-                if (resumedDraft || currentWorkoutDay !== today) {
-                    setTodaysWorkout();
-                    updateStats();
-                } else if (tab.classList.contains('active')) {
+                const todaysDay = WorkoutDate.getScheduleDayIndex(trainingPlanData);
+                const workoutTab = document.getElementById('workoutTab');
+                const isWorkoutTabVisible = workoutTab.style.display !== 'none';
+                const isShowingToday = !resumedDraft && currentWorkoutDay === todaysDay;
+                if (isWorkoutTabVisible && isShowingToday) {
                     document.getElementById('workoutCard').scrollIntoView({ behavior: 'smooth' });
                     return;
                 }
+                // Switch to today's workout if not showing it
+                setTodaysWorkout();
+                updateStats();
             }
-            if (window.location.hash !== `#${name}`) window.history.pushState(null, '', `#${name}`);
-            showTab(tab);
+            document.querySelectorAll('.nav-tab[data-tab]').forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            document.querySelectorAll('.tab-content').forEach(tc => tc.style.display = 'none');
+            if (tabName === 'workout') document.getElementById('workoutTab').style.display = 'block';
+            else if (tabName === 'plan') { document.getElementById('planTab').style.display = 'block'; document.getElementById('planTab').classList.add('active'); }
+            else if (tabName === 'library') {
+                const library = document.getElementById('libraryTab');
+                library.style.display = 'block';
+                library.classList.add('active');
+                renderLibrary();
+            }
+            else if (tabName === 'history') { document.getElementById('historyTab').style.display = 'block'; renderFullHistory(); }
         });
-    }
-    window.addEventListener('hashchange', followHash);
-    if (window.location.hash) followHash();
+    });
 }
 
 function renderFullHistory() {
@@ -2547,9 +2511,11 @@ function searchManualExercises() {
     }
 
     resultsContainer.innerHTML = matches.map(({ id, data }) => `
-        <button class="history-set" onclick="selectManualExercise('${escapeInlineJsString(id)}')">
-            <span class="set-weight">${escapeHtml(data.name)}</span>
-        </button>
+        <div class="history-set" style="cursor: pointer; border-left: 3px solid var(--accent-secondary);" onclick="selectManualExercise('${escapeInlineJsString(id)}')">
+            <div class="set-info">
+                <span class="set-weight">${escapeHtml(data.name)}</span>
+            </div>
+        </div>
     `).join('');
 }
 
@@ -2569,9 +2535,11 @@ function selectManualExercise(id) {
 
 function renderManualSets() {
     const container = document.getElementById('manualSetsContainer');
-    container.innerHTML = Array.from({ length: manualSetCount }, (_, i) => {
+    container.innerHTML = '';
+
+    for (let i = 0; i < manualSetCount; i++) {
         const savedData = manualLogData[selectedManualExerciseId]?.[i] || {};
-        return generateSetHTML({
+        const setHtml = generateSetHTML({
             key: selectedManualExerciseId,
             setIdx: i,
             reps: savedData.reps,
@@ -2579,7 +2547,11 @@ function renderManualSets() {
             isWarmup: savedData.isWarmup || false,
             isManual: true
         });
-    }).join('');
+
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = setHtml;
+        container.appendChild(wrapper.firstElementChild);
+    }
 }
 
 function addManualSet() {

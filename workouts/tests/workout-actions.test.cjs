@@ -235,10 +235,9 @@ test('one input updates draft, volume and working sets once, with no DOM rescan'
 });
 
 test('library renders on demand and shares its index with exercise pickers until catalog replacement', () => {
-    const nodes = { librarySearch: { value: '' }, muscleFilter: {}, libraryGrid: {}, libraryResults: {}, libraryTab: { style: {}, classList: { add() {} } } };
-    const tab = { dataset: { tab: 'library' }, addEventListener(type, fn) { this.click = fn; }, classList: { toggle() {} }, setAttribute() {} };
+    const nodes = { librarySearch: { value: '' }, muscleFilter: {}, libraryGrid: {}, libraryTab: { style: {}, classList: { add() {} } } };
+    const tab = { dataset: { tab: 'library' }, addEventListener(type, fn) { this.click = fn; }, classList: { add() {}, remove() {} } };
     const c = vm.createContext({
-        window: { location: { hash: '' }, history: { pushState() {} }, addEventListener() {} },
         ...require('../js/workout-logic.js'),
         exercisesData: { ex001: { name: 'Row', muscles: ['Back'], category: 'Pull' },
             ex002: { name: 'Bench', muscles: ['Chest'], category: 'Push' } },
@@ -265,84 +264,4 @@ test('library renders on demand and shares its index with exercise pickers until
     assert.notEqual(c.getExerciseIndex(), original);
     assert.match(nodes.libraryGrid.innerHTML, /Pulldown/);
     assert.doesNotMatch(nodes.libraryGrid.innerHTML, /Row/);
-});
-
-test('dashboard links, tab clicks and history traversal show the requested view', () => {
-    const names = ['workout', 'plan', 'library', 'history'];
-    const panels = Object.fromEntries(names.map(name => [name + 'Tab', { style: {} }]));
-    const tabs = names.map(tab => ({
-        dataset: { tab }, classList: { toggle() {} },
-        addEventListener(type, fn) { this[type] = fn; },
-        setAttribute(key, value) { this[key] = value; },
-        removeAttribute(key) { delete this[key]; }
-    }));
-    const location = { hash: '#plan' };
-    const window = {
-        location, history: { pushState(_, __, hash) { location.hash = hash; } },
-        addEventListener(type, fn) { this[type] = fn; }
-    };
-    let histories = 0;
-    const context = vm.createContext({
-        window, renderFullHistory() { histories++; },
-        document: { querySelectorAll: () => tabs, getElementById: id => panels[id] }
-    });
-    vm.runInContext(section('function setupTabs()', 'function renderFullHistory()'), context);
-    context.setupTabs();
-    function visible(name) {
-        assert.deepEqual(Object.keys(panels).filter(id => panels[id].style.display === 'block'), [name + 'Tab']);
-        assert.deepEqual(tabs.filter(t => t['aria-current'] === 'page').map(t => t.dataset.tab), [name]);
-    }
-    visible('plan');
-    tabs[3].click();
-    visible('history');
-    assert.equal(location.hash, '#history');
-    assert.equal(histories, 1);
-    location.hash = '#plan';
-    window.hashchange();
-    visible('plan');
-    location.hash = '#unknown';
-    window.hashchange();
-    visible('workout');
-    const dashboard = fs.readFileSync(path.join(__dirname, '../progression.html'), 'utf8');
-    for (const name of names) assert.ok(dashboard.includes(`href="app.html#${name}"`));
-});
-
-test('workout progress counts current lifts and edited set counts, excluding extra credit and other days', () => {
-    const nodes = { workoutProgress: {}, completeWorkoutBtn: {}, exerciseProgress: {}, progressLabel: {} };
-    const context = vm.createContext({
-        currentWorkoutDay: 2, currentSetCounts: { '2_row': 4, 'bonus_2_press': 2 },
-        completedExerciseState: { '2_row': true, '1_curl': true, 'bonus_2_press': true },
-        document: { getElementById: id => nodes[id] }
-    });
-    vm.runInContext(section('function updateWorkoutProgress(', 'function renderExercises('), context);
-    const workout = { exercises: [{ exerciseId: 'row', sets: 3 }, { exerciseId: 'curl', sets: '2' }] };
-    context.updateWorkoutProgress(workout);
-    assert.deepEqual(nodes.exerciseProgress, { max: 2, value: 1 });
-    assert.equal(nodes.progressLabel.textContent, '1 of 2 exercises done · 6 sets');
-    context.updateWorkoutProgress({ exercises: [] });
-    assert.equal(nodes.workoutProgress.hidden, true);
-    assert.equal(nodes.completeWorkoutBtn.hidden, true);
-    delete context.completedExerciseState['2_row'];
-    context.updateWorkoutProgress(workout);
-    assert.equal(nodes.exerciseProgress.value, 0);
-    assert.equal(nodes.completeWorkoutBtn.hidden, false);
-});
-
-test('warm-up toggles change the weight hint without replacing entered weight', () => {
-    const weight = { dataset: { warmup: '45', work: '90' }, value: '60' };
-    const button = {
-        dataset: { mode: 'workout', exercise: '0_row', set: '0' },
-        classList: { active: true, toggle() { return this.active = !this.active; } },
-        setAttribute(key, value) { this[key] = value; },
-        parentElement: { querySelector: () => weight }
-    };
-    const context = vm.createContext({ currentExerciseData: {}, checkExerciseCompletion() {}, saveWorkoutProgress() {} });
-    vm.runInContext(section('function toggleWarmup(', 'function addSet('), context);
-    context.toggleWarmup(button);
-    assert.equal(weight.placeholder, '90');
-    assert.equal(button['aria-pressed'], 'false');
-    context.toggleWarmup(button);
-    assert.equal(weight.placeholder, '45');
-    assert.equal(weight.value, '60');
-    assert.equal(context.currentExerciseData['0_row'][0].isWarmup, true);
 });

@@ -283,21 +283,19 @@ function generateSetHTML(options) {
         commonAttrs = `data-mode="workout" data-exercise="${escapeAttr(key)}" data-set="${setIdx}"${isOptional ? ' data-optional="true"' : ''}`;
     }
 
-    const repsPlaceholder = targetReps || (prevReps ? `${prevReps}` : '–');
-    const previous = prevWeight || '–';
-    const weightPlaceholder = isWarmup ? previous : targetWeight ?? previous;
-    const hints = targetWeight == null ? '' : ` data-warmup="${escapeAttr(previous)}" data-work="${escapeAttr(targetWeight)}"`;
+    const repsPlaceholder = targetReps || (prevReps ? `${prevReps}` : 'REPS');
+    const weightPlaceholder = isWarmup ? (prevWeight ? `${prevWeight}` : 'WEIGHT') : (targetWeight ?? (prevWeight ? `${prevWeight}` : 'WEIGHT'));
     const inputClass = hasProgressionTarget ? 'set-input progression-target-input' : 'set-input';
 
     return `
-        ${setIdx === 0 ? '<div class="set-columns" aria-hidden="true"><span>Set</span><span>Type</span><span>Reps</span><span>Weight (lb)</span></div>' : ''}
         <div class="set-input-group" data-mode="${mode}">
-            <span class="set-number">${setIdx + 1}</span>
-            <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="Toggle warm-up for set ${setIdx + 1}" aria-pressed="${isWarmup ? 'true' : 'false'}" ${commonAttrs}>
-                <span class="warmup-type">Warm-up</span><span class="work-type">Work</span>
-            </button>
-            <input type="number" inputmode="numeric" class="${inputClass}" aria-label="Set ${setIdx + 1} reps" placeholder="${escapeAttr(repsPlaceholder)}" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
-            <input type="number" inputmode="decimal" step="any" class="${inputClass}" aria-label="Set ${setIdx + 1} weight in pounds" placeholder="${escapeAttr(weightPlaceholder)}" value="${escapeAttr(displayWeightValue || '')}" data-type="weight"${hints} ${commonAttrs}>
+            <span class="set-label">Set ${setIdx + 1}</span>
+            <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="Toggle warm-up for set ${setIdx + 1}" aria-pressed="${isWarmup ? 'true' : 'false'}" ${commonAttrs}>W</button>
+            <div class="set-inputs">
+                <input type="number" class="${inputClass}" aria-label="Set ${setIdx + 1} reps" placeholder="${escapeAttr(repsPlaceholder)}" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
+                <span class="input-separator">/</span>
+                <input type="number" class="${inputClass}" aria-label="Set ${setIdx + 1} weight" placeholder="${escapeAttr(weightPlaceholder)}" value="${escapeAttr(displayWeightValue || '')}" data-type="weight" ${commonAttrs}>
+            </div>
         </div>`;
 }
 
@@ -308,10 +306,6 @@ function generateExerciseHTML(exercise, key, setsHtml, options = {}) {
     const { isEdit, exIdx, isOptional, volumeLbs = 0, hasProgressionTarget = false, isDone = false, isPR = false } = options;
     const numSets = (setsHtml.match(/set-input-group/g) || []).length;
     const mode = isEdit ? 'edit' : 'workout';
-
-    const name = String(exercise.name || '');
-    const title = isEdit ? escapeHtml(name.toUpperCase()) :
-        `<button class="exercise-name cursor-pointer" data-exercise-id="${escapeAttr(exercise.id)}" title="View instructions">${escapeHtml(name)}</button>`;
 
     const headerActions = isEdit ? '' : `
         <div class="exercise-meta-col">
@@ -340,7 +334,9 @@ function generateExerciseHTML(exercise, key, setsHtml, options = {}) {
         <div class="exercise-item ${isDone ? 'exercise-done' : ''} ${isPR ? 'exercise-pr' : ''}" id="${isEdit ? '' : `exercise-${escapeAttr(key)}`}" data-mode="${mode}">
             <div class="exercise-header">
                 <div class="exercise-info-col">
-                    <h4 class="exercise-name">${title}</h4>
+                    <h4 class="exercise-name ${isEdit ? '' : 'cursor-pointer'}" ${isEdit ? '' : `data-exercise-id="${escapeAttr(exercise.id)}"`}>
+                        ${escapeHtml(String(exercise.name || '').toUpperCase())}
+                    </h4>
                     <p class="exercise-muscles">${escapeHtml((exercise.muscles || []).join(' • '))}</p>
                 </div>
                 ${headerActions}
@@ -375,7 +371,7 @@ function generateLogEntryHTML(log, options = {}) {
             <div class="log-stats">${totalSets} sets • ${displayVol} lbs</div>
             <div class="log-actions">
                 <button class="btn btn-secondary btn-small" data-action="view-log" data-log-id="${escapeAttr(log.id)}">View</button>
-                <button class="btn btn-secondary btn-small" data-action="export-log" data-log-id="${escapeAttr(log.id)}">CSV</button>
+                <button class="btn btn-export btn-small" data-action="export-log" data-log-id="${escapeAttr(log.id)}">CSV</button>
             </div>
             ${isFull ? `</div></div>` : ''}
         </div>`;

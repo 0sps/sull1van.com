@@ -37,7 +37,7 @@
 .coach-live-status[data-status="increase"] strong { color: var(--success); }
 .coach-primary-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; margin-top: 16px; font-size: 0.85rem; font-family: 'Space Mono', monospace; cursor: pointer; color: var(--coach); background: var(--bg-secondary); border: 1px solid var(--coach-border); text-align: center; }
 .coach-primary-link:hover { border-color: var(--coach); background: var(--bg-tertiary); }
-.btn-coach { background: var(--coach-soft); border: 1px solid var(--coach-border); color: var(--coach); }
+.btn-coach { padding: 4px 10px; font-size: 0.77rem; background: var(--coach-soft); border: 1px solid var(--coach-border); color: var(--coach); font-family: 'Space Mono', monospace; cursor: pointer; transition: color 0.2s, background-color 0.2s, border-color 0.2s; text-transform: uppercase; letter-spacing: 1px; width: 100%; }
 .btn-coach:hover { background: var(--bg-secondary); border-color: var(--coach); }
 .btn-coach.achieved { border-color: var(--success); color: var(--success); background: rgba(0, 255, 136, 0.06); }
 
