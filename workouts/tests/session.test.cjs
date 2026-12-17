@@ -5,14 +5,53 @@ const { join } = require('node:path');
 const vm = require('node:vm');
 const { sessionWorkout, elapsedSeconds, formatClock, pauseClock, workoutMetadata,
     swapChoices, replaceInPlan, sessionRecap } = require('../js/workout-session.js');
-const { sessionView } = require('../js/session-view.js');
-const { generateSetHTML, buildWorkoutPayload } = require('../js/workout-logic.js');
+const { sessionView, sessionOverview, repeatTarget } = require('../js/session-view.js');
+const { generateSetHTML, generateSetsHTML, setLabels, buildWorkoutPayload } = require('../js/workout-logic.js');
 const { createDraftStore } = require('../js/workout-storage.js');
 const strength = require('../js/strength.js');
 const workout = { name: 'PUSH', exercises: [
     { exerciseId: 'press', sets: 3, reps: '8-12' },
     { exerciseId: 'fly', sets: 3, reps: '8-12' }
 ] };
+
+test('Today tracks the last unfinished lift and honors an explicit selection in Focus mode', () => {
+    const state = { active: 'fly' };
+    const ctx = { day: 0, workout, counts: {}, completed: {}, state };
+    assert.equal(sessionOverview(ctx).active.exerciseId, 'fly');
+    ctx.completed['0_fly'] = true;
+    assert.equal(sessionOverview(ctx).active.exerciseId, 'press');
+    state.focused = true;
+    assert.equal(sessionOverview(ctx).active.exerciseId, 'fly');
+    assert.deepEqual(sessionOverview(ctx).pending.map(row => row.exerciseId), ['press']);
+    assert.equal(state.startedAt, undefined);
+});
+
+test('set progress tracks added sets, undo and stale checks outside the draft', () => {
+    const state = { checked: { press: [0, 1, 2, 3], fly: [0, 1, 2] } };
+    const ctx = { day: 0, workout, state, counts: {}, completed: {} };
+    const full = sessionOverview(ctx);
+    assert.equal(full.logged, 6);
+    assert.equal(full.total, 6);
+    assert.equal(full.logged, full.total);
+    ctx.counts['0_press'] = 5;
+    const added = sessionOverview(ctx);
+    assert.equal(added.logged, 7);
+    assert.equal(added.total, 8);
+    assert.equal(added.total - added.logged, 1);
+    state.checked.fly.pop();
+    assert.equal(sessionOverview(ctx).logged, added.logged - 1);
+    ctx.counts['0_press'] = 20;
+    assert.equal(sessionOverview(ctx).total, 23);
+    assert.equal(sessionOverview(ctx).logged, 6);
+});
+
+test('rest days have no active lift or progress', () => {
+    const rest = sessionOverview({ workout: { exercises: [] }, state: {} });
+    assert.equal(rest.active, undefined);
+    assert.equal(rest.total, 0);
+    assert.equal(rest.logged, 0);
+    assert.deepEqual(rest.pending, []);
+});
 
 test('elapsed and rest clocks survive sleep, pause, serializing and resuming', () => {
     const state = { startedAt: 1000, restUntil: 100000 };
@@ -103,6 +142,62 @@ test('post-workout comparisons exclude the current log, escape notes, and compar
     assert.doesNotMatch(html, /NaN|<script>/);
 });
 
+test('the worksheet saves direct entries in plan order without set confirmations', () => {
+    const data = {
+        '0_fly': { 2: { reps: '11' }, 1: { reps: '8', weight: '25' } },
+        '0_press': { 0: { reps: '6', weight: '45', isWarmup: true }, 1: { reps: '9', weight: '72.5' } }
+    };
+    const build = () => buildWorkoutPayload(workout.exercises, 0, data, {}, id => ({ name: id }));
+    const partial = build();
+    assert.equal(partial.hasEmptySets, true);
+    assert.deepEqual(partial.logExercises.map(row => row.id), ['press', 'fly']);
+    const [press, fly] = partial.logExercises;
+    assert.deepEqual(press.sets.map(row => row.isWarmup), [true, false]);
+    assert.deepEqual(fly.sets.map(row => row.reps), [8, 11]);
+    assert.equal(fly.sets[1].weight, 0);
+    data['0_fly'][0] = { reps: 5 };
+    data['0_press'][2] = { reps: 9 };
+    assert.equal(build().hasEmptySets, false);
+    assert.equal(build().logExercises.flatMap(row => row.sets).length, 6);
+});
+
+test('working set numbers follow warm-up changes without renumbering data keys', () => {
+    assert.deepEqual(setLabels([true, false, false]), ['Warm-up', 'Set 1', 'Set 2']);
+    assert.deepEqual(setLabels([false, false, false]), ['Set 1', 'Set 2', 'Set 3']);
+    assert.deepEqual(setLabels([true, true, false]), ['Warm 1', 'Warm 2', 'Set 1']);
+    const sets = [{ isWarmup: true, reps: 10 }, { reps: 8 }, { reps: 7 }];
+    const html = generateSetsHTML(sets, { key: '0_press', exerciseId: 'press' });
+    assert.match(html, /aria-label="Warm-up reps".*value="10".*data-set="0"/);
+    assert.match(html, /aria-label="Set 1 reps".*value="8".*data-set="1"/);
+    assert.match(html, /data-index="2" aria-label="Log set 2"/);
+    assert.match(generateSetsHTML(sets, { isEdit: true, exIdx: 0 }), /Set 2 reps.*data-set-idx="2"/);
+    assert.match(generateSetsHTML(sets, { isManual: true, key: 'press' }), /Set 2 reps.*data-set="2"/);
+});
+
+test('Repeat fills only a blank following set and keeps the focused warm-up shortcut', () => {
+    const press = workout.exercises[0];
+    const rows = { 0: { reps: '8', isWarmup: true } };
+    const ctx = { day: 0, counts: {}, completed: {}, state: {}, data: { '0_press': rows } };
+    assert.equal(repeatTarget(ctx, press), -1);
+    rows[1] = { reps: '12', weight: '35' };
+    assert.equal(repeatTarget(ctx, press), 2);
+    for (const entry of [{ reps: '5' }, { weight: '10' }, { isWarmup: true }]) {
+        rows[2] = entry;
+        assert.equal(repeatTarget(ctx, press), -1);
+    }
+    rows[2] = { reps: '10' };
+    ctx.counts['0_press'] = 4;
+    assert.equal(repeatTarget(ctx, press), 3);
+    ctx.completed['0_press'] = true;
+    assert.equal(repeatTarget(ctx, press), -1);
+    delete ctx.completed['0_press'];
+    delete rows[1];
+    ctx.state = { focused: true, checked: { press: [0] } };
+    assert.equal(repeatTarget(ctx, press), 1);
+    rows[1] = { weight: '95' };
+    assert.equal(repeatTarget(ctx, press), -1);
+});
+
 test('set tracking is distinct from edit, manual and extra-credit inputs', () => {
     const options = { key: '0_press', exerciseId: 'press', setIdx: 0, isWarmup: true };
     const row = generateSetHTML(options);
@@ -156,7 +251,7 @@ test('shared navigation links select the correct logger page and history travers
     visible('workout');
 });
 
-test('an empty row separates goals from actual input and exposes one Log action', () => {
+test('an empty row separates goals from actual input and has one Log action for Focus mode', () => {
     const options = { key: '0_press', exerciseId: 'press', setIdx: 1, targetReps: 10, targetWeight: 95 };
     const row = generateSetHTML(options);
     assert.equal(row.match(/value=""/g).length, 2);
@@ -174,20 +269,21 @@ test('exercise actions stay in an initially collapsed menu while Add set remains
     assert.match(card, /aria-controls="options-0_press" aria-expanded="false" aria-label="Options for Push &amp; &quot;Press&quot;"/);
     const menu = card.slice(card.indexOf('id="options-0_press"'), card.indexOf('class="sets-grid"'));
     assert.match(menu, /^id="options-0_press" hidden/);
-    for (const option of ['Swap', 'History', 'Coach', 'Remove last set', 'Finish exercise early']) assert.ok(menu.includes(option));
+    for (const option of ['Focus here', 'Swap exercise', 'History', 'Coach', 'Remove last set', 'Mark done']) assert.ok(menu.includes(option));
     assert.doesNotMatch(menu, /Add set/);
     assert.match(card, /Add set/);
 });
 
 test('the shared navigation and workout controls stay in the normal page flow', () => {
     const file = path => readFileSync(join(__dirname, '..', path), 'utf8');
-    for (const page of ['app', 'progression', 'body', 'training-plan-editor']) {
+    assert.match(file('app.html'), /<nav id="workoutNav"[^>]*><\/nav>\s*<header id="appHeader"/);
+    for (const page of ['progression', 'body', 'training-plan-editor']) {
         assert.match(file(page + '.html'), /<\/header>\s*<nav id="workoutNav"/);
     }
     for (const sheet of ['css/session.css', 'css/shell.css']) {
         const rules = file(sheet).matchAll(/([^{}]+)\{([^{}]*)\}/g);
         for (const [, selectors, styles] of rules) {
-            if (/\.log-nav|#sessionBar|#restPanel/.test(selectors)) {
+            if (/\.log-nav|#appHeader|#sessionBar|#restPanel/.test(selectors)) {
                 assert.doesNotMatch(styles, /position:\s*(?:fixed|sticky)/);
             }
         }

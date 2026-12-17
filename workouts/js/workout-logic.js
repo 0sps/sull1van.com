@@ -262,10 +262,22 @@ function escapeInlineJsString(value) {
     return escapeAttr(escapeJsString(value));
 }
 
-/**
- * Generates HTML for a single set input group.
- * @param {Object} options - { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, isOptional, exerciseId }
- */
+// The prescription counts working sets. Storage always uses the original row index.
+function setLabels(warmups) {
+    let warm = 0, work = 0;
+    const multiple = warmups.filter(Boolean).length > 1;
+    return warmups.map(isWarmup => isWarmup
+        ? (multiple ? `Warm ${++warm}` : 'Warm-up')
+        : `Set ${++work}`);
+}
+
+function generateSetsHTML(rows, options) {
+    const labels = setLabels(rows.map(row => row.isWarmup));
+    return rows.map(({ reps, weight, isWarmup }, setIdx) =>
+        generateSetHTML({ ...options, setIdx, reps, weight, isWarmup, label: labels[setIdx] })
+    ).join('');
+}
+
 function generateSetHTML(options) {
     const { key, setIdx, reps, weight, isWarmup, isEdit, exIdx, isManual, isOptional, exerciseId } = options;
     const displayWeightValue = isEdit && weight > 0 ? Math.round(kgToLbs(weight) * 10) / 10 : weight;
@@ -284,16 +296,14 @@ function generateSetHTML(options) {
     }
 
     const check = mode === 'workout' && !isOptional && exerciseId;
-    const number = setIdx + 1;
+    const label = escapeAttr(options.label || (isWarmup ? 'Warm-up' : `Set ${setIdx + 1}`));
     return `
         <div class="set-input-group${check ? ' track-set' : ''}" data-mode="${mode}">
-            ${!setIdx ? '<div class="set-legend" aria-hidden="true"><span>Set</span><span>Reps</span><span>Weight (lb)</span></div>' : ''}
-            <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="Toggle warm-up for set ${number}" aria-pressed="${!!isWarmup}" ${commonAttrs}>
-                <span class="set-number">${number}</span><span class="warm-label">Warm-up</span><span class="work-label">Work</span>
-            </button>
-            <input type="number" inputmode="numeric" class="set-input" aria-label="Set ${number} reps" placeholder="–" value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
-            <input type="number" inputmode="decimal" step="any" class="set-input" aria-label="Set ${number} weight in pounds" placeholder="–" value="${escapeAttr(displayWeightValue || '')}" data-type="weight" ${commonAttrs}>
-            ${check ? `<button class="check-set" data-check="${escapeAttr(exerciseId)}" data-index="${setIdx}" aria-label="Log set ${number}" aria-pressed="false">Log</button>` : ''}
+            ${!setIdx ? '<div class="set-legend" aria-hidden="true"><span></span><span>Reps</span><span>Weight (lb)</span></div>' : ''}
+            <button class="warmup-btn ${isWarmup ? 'active' : ''}" aria-label="${label}, toggle warm-up" aria-pressed="${!!isWarmup}" ${commonAttrs}>${label}</button>
+            <input type="number" inputmode="numeric" class="set-input" aria-label="${label} reps" placeholder=" " value="${escapeAttr(reps || '')}" data-type="reps" ${commonAttrs}>
+            <input type="number" inputmode="decimal" step="any" class="set-input" aria-label="${label} weight in pounds" placeholder=" " value="${escapeAttr(displayWeightValue || '')}" data-type="weight" ${commonAttrs}>
+            ${check ? `<button class="check-set" data-check="${escapeAttr(exerciseId)}" data-index="${setIdx}" aria-label="Log ${label.toLowerCase()}" aria-pressed="false">Log</button>` : ''}
         </div>`;
 }
 
@@ -317,12 +327,13 @@ function generateExerciseHTML(exercise, key, setsHtml, options = {}) {
         <div class="lift-options" id="options-${keyAttr}" hidden>
             ${exercise.muscles?.length ? `<p>${escapeHtml(exercise.muscles.join(' · '))}</p>` : ''}
             <div class="exercise-meta-col">
-                ${isOptional ? '' : `<button data-swap="${id}">Swap</button>`}
+                ${isOptional ? '' : `<button data-start-focus="${id}">Focus here</button>
+                <button data-swap="${id}">Swap exercise</button>`}
                 <button class="btn-history" data-exercise-id="${id}">History</button>
                 ${hasProgressionTarget ? `<button class="btn-coach" id="coach-btn-${keyAttr}" data-exercise-key="${keyAttr}">Coach</button>` : ''}
                 ${removeSet}
                 ${isOptional ? `<button data-extra-credit-remove="${id}">Remove exercise</button>` :
-                    `<button data-action="toggle-exercise-done" data-exercise-id="${id}">${isDone ? 'Reopen exercise' : 'Finish exercise early'}</button>`}
+                    `<button data-action="toggle-exercise-done" data-exercise-id="${id}">${isDone ? 'Edit sets' : 'Mark done'}</button>`}
             </div>
         </div>`;
     return `
@@ -451,5 +462,5 @@ export {
     workoutForDay, loggedSet, buildWorkoutPayload, logTotals,
     validateWorkoutInput, validateAndCleanWorkout, buildWorkoutCSV,
     emptyStateHtml, escapeHtml, escapeAttr, escapeInlineJsString,
-    generateSetHTML, generateExerciseHTML, generateLogEntryHTML, buildPrRecapChart
+    setLabels, generateSetsHTML, generateSetHTML, generateExerciseHTML, generateLogEntryHTML, buildPrRecapChart
 };

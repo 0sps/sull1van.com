@@ -6,7 +6,7 @@ import {
     displayWeight, formatWeightLbs, formatLiftVolumeLbs, compareLogIds,
     workoutForDay, loggedSet, buildWorkoutPayload, validateWorkoutInput, validateAndCleanWorkout,
     buildWorkoutCSV, emptyStateHtml, escapeHtml, escapeAttr, escapeInlineJsString,
-    generateSetHTML, generateExerciseHTML, generateLogEntryHTML, buildPrRecapChart
+    setLabels, generateSetsHTML, generateExerciseHTML, generateLogEntryHTML, buildPrRecapChart
 } from './workout-logic.js';
 import { commitWorkout, createDraftStore } from './workout-storage.js';
 import { offlineControls } from './offline.js';
@@ -540,8 +540,8 @@ function getWorkoutDayNumber(dayIndex) {
 
 function getWorkoutDayBadge(dayIndex) {
     const workout = getWorkoutData(dayIndex);
-    if (!workout || workout.exercises.length === 0) return 'REST';
-    return `DAY ${getWorkoutDayNumber(dayIndex)}`;
+    if (!workout || workout.exercises.length === 0) return 'Switch day';
+    return `Day ${getWorkoutDayNumber(dayIndex)}`;
 }
 
 // A workout may move within the schedule. Distinguish repeated days and
@@ -802,12 +802,6 @@ function exportSingleWorkout(log) {
  */
 function setupEventHandlers() {
     live.bind();
-    const tools = document.getElementById('toolsToggle');
-    const quickTools = document.getElementById('quickTools');
-    tools.addEventListener('click', () => {
-        quickTools.hidden = !quickTools.hidden;
-        tools.setAttribute('aria-expanded', String(!quickTools.hidden));
-    });
     coach.bindGuideSettings(document, () => {
         cachedCoachSeason = null;
         renderExercises();
@@ -850,16 +844,7 @@ function setupEventHandlers() {
         const warmupBtn = e.target.closest('.warmup-btn');
         if (warmupBtn) {
             e.preventDefault();
-            const mode = warmupBtn.dataset.mode;
-            if (mode === 'workout') {
-                toggleWarmup(warmupBtn);
-            } else if (mode === 'manual') {
-                toggleWarmup(warmupBtn);
-            } else if (mode === 'edit') {
-                const exIdx = parseInt(e.target.closest('[data-ex-idx]').dataset.exIdx);
-                const setIdx = parseInt(warmupBtn.dataset.setIdx);
-                toggleEditWarmup(exIdx, setIdx, warmupBtn);
-            }
+            toggleWarmup(warmupBtn);
             return;
         }
 
@@ -981,10 +966,19 @@ function setupEventHandlers() {
         if (!target.classList.contains('set-input')) return;
         const { mode, exIdx, setIdx, type } = target.dataset;
         if (mode === 'edit') updateEditExerciseData(Number(exIdx), Number(setIdx), type, target.value);
-        else if (mode === 'workout' || mode === 'manual') {
-            if (mode === 'workout' && target.value) live.startEntry();
-            updateExerciseData(target);
-        }
+        else if (mode === 'workout' || mode === 'manual') updateExerciseData(target);
+    });
+
+    // Hardware keyboards can advance through this exercise without tabbing through its actions.
+    document.addEventListener('keydown', event => {
+        const field = event.target;
+        if (event.key !== 'Enter' || event.isComposing || !field.classList.contains('set-input')) return;
+        event.preventDefault();
+        const grid = field.closest('.sets-grid');
+        const fields = [...grid.querySelectorAll('.set-input:enabled')];
+        const next = fields[fields.indexOf(field) + 1];
+        if (next) next.focus();
+        else field.blur();
     });
 
     // Auto-select text on focus
@@ -1069,8 +1063,12 @@ function updateWorkoutDisplay(clearProgress = false) {
         loadWorkoutProgress();
     }
     const workout = getCurrentWorkout();
-    document.getElementById('workoutDayBadge').textContent = resumedDraft ? 'IN PROGRESS' : getWorkoutDayBadge(currentWorkoutDay);
-    document.getElementById('workoutName').textContent = workout.name;
+    const badge = document.getElementById('workoutDayBadge');
+    badge.textContent = resumedDraft ? 'In progress' : getWorkoutDayBadge(currentWorkoutDay);
+    // Use sentence case for the bundled plan without changing custom names or draft keys.
+    const title = String(workout.name || '');
+    document.getElementById('workoutName').textContent = /^(PUSH|PULL|LEGS|REST|REST DAY)$/.test(title)
+        ? title[0] + title.slice(1).toLowerCase() : title;
     document.getElementById('workoutMeta').textContent = workout.subtitle;
     renderExercises();
 }
@@ -1082,7 +1080,8 @@ function renderExercises() {
     Object.keys(activeProgressionTargets).forEach(key => delete activeProgressionTargets[key]);
 
     if (isRest) {
-        container.innerHTML = `<div class="rest-day-message"><div class="rest-day-icon">🧘</div><h2 class="rest-day-title">REST & RECOVER</h2><p class="rest-day-subtitle">Complete rest or light activity. Your muscles grow during recovery!</p></div>`;
+        container.innerHTML = `<div class="rest-day-message"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg>
+            <h3>Recovery day</h3><p>No lifts scheduled. Take the day off or keep it light.</p></div>`;
         renderExtraCredit(workout);
         live.sync();
         return;
@@ -1112,21 +1111,11 @@ function renderWorkoutExercise(ex, isOptional = false) {
 
     const numSets = currentSetCounts[exerciseKey];
     const { volumeLbs } = exerciseMetrics(exerciseKey);
-    const setsHtml = Array.from({ length: numSets }, (_, i) => {
-        const savedData = currentExerciseData[exerciseKey]?.[i] || {};
-        const isWarmup = savedData.isWarmup ?? (!isOptional && numSets > 1 && i === 0);
-
-        return generateSetHTML({
-            key: exerciseKey,
-            exerciseId: ex.exerciseId,
-            setIdx: i,
-            reps: savedData.reps,
-            weight: savedData.weight,
-            isWarmup,
-            isEdit: false,
-            isOptional
-        });
-    }).join('');
+    const rows = Array.from({ length: numSets }, (_, i) => {
+        const saved = currentExerciseData[exerciseKey]?.[i];
+        return { ...saved, isWarmup: saved?.isWarmup ?? (!isOptional && numSets > 1 && i === 0) };
+    });
+    const setsHtml = generateSetsHTML(rows, { key: exerciseKey, exerciseId: ex.exerciseId, isOptional });
 
     return generateExerciseHTML(exercise, exerciseKey, setsHtml, {
         isEdit: false,
@@ -1250,6 +1239,7 @@ function updateExerciseData(input) {
 
     // Save sanitized value
     currentExerciseData[key][idx][type] = validation.sanitizedValue;
+    live.startEntry(key, !!validation.sanitizedValue);
 
     saveWorkoutProgress();
     const { volumeLbs, workingSets } = exerciseMetrics(key);
@@ -1259,15 +1249,31 @@ function updateExerciseData(input) {
 }
 
 function toggleWarmup(btn) {
-    const { mode, exercise: key, set: idx } = btn.dataset;
-    const rows = mode === 'manual' ? manualLogData : currentExerciseData;
+    const { mode, exercise: key, set: idx, exIdx, setIdx } = btn.dataset;
     const on = btn.classList.toggle('active');
     btn.setAttribute('aria-pressed', String(on));
-    rows[key] ??= {};
-    rows[key][idx] ??= {};
-    rows[key][idx].isWarmup = on;
+    const rows = [...btn.closest('.sets-grid').querySelectorAll('.set-input-group')];
+    const labels = setLabels(rows.map(row => !!row.querySelector('.warmup-btn.active')));
+    rows.forEach((row, i) => {
+        const toggle = row.querySelector('.warmup-btn');
+        const label = labels[i];
+        toggle.textContent = label;
+        toggle.setAttribute('aria-label', label + ', toggle warm-up');
+        row.querySelector('[data-type="reps"]').setAttribute('aria-label', label + ' reps');
+        row.querySelector('[data-type="weight"]').setAttribute('aria-label', label + ' weight in pounds');
+        const check = row.querySelector('[data-check]');
+        if (check) check.setAttribute('aria-label', (row.classList.contains('marked') ? 'Undo ' : 'Log ') + label.toLowerCase());
+    });
+    if (mode === 'edit') {
+        editingLogData.exercises[exIdx].sets[setIdx].isWarmup = on;
+        return;
+    }
+    const data = mode === 'manual' ? manualLogData : currentExerciseData;
+    data[key] ??= {};
+    data[key][idx] ??= {};
+    data[key][idx].isWarmup = on;
     if (mode === 'manual') return;
-
+    live.startEntry(key, false);
     saveWorkoutProgress();
     checkExerciseCompletion(key);
 }
@@ -1378,43 +1384,17 @@ function showPrToast(result) {
     if (!toast || !result?.current) return;
     const kicker = document.getElementById('prToastKicker');
     const status = document.getElementById('prToastStatus');
-    const currentLabel = document.getElementById('prToastCurrentLabel');
-    const currentValue = document.getElementById('prToastCurrentValue');
-    const previousValue = document.getElementById('prToastPreviousValue');
     const note = document.getElementById('prToastNote');
-
-    if (result.mode === 'repsOnly') {
-        kicker.textContent = 'PR!';
-        status.textContent = result.matchedPR
-            ? 'Matched season best'
-            : result.previousBest
-                ? 'New season best'
-                : 'First season record';
-        currentLabel.textContent = 'Max Reps';
-        currentValue.textContent = `${result.current.reps} reps`;
-        previousValue.textContent = result.previousBest
-            ? `${result.previousBest.reps} reps`
-            : 'None';
-        note.textContent = result.matchedPR
-            ? 'Matching the season high counts. Team over-celebration.'
-            : 'Highest reps completed in one working set.';
-    } else {
-        const current = result.current;
-        kicker.textContent = 'NEW PR!';
-        status.textContent = current.usedFallback
-            ? 'Estimated · Epley fallback'
-            : 'Estimated 1 rep max';
-        currentLabel.textContent = 'Est. 1RM';
-        currentValue.textContent = formatWeightLbs(current.estimatedMaxKg);
-        previousValue.textContent = result.previousBest
-            ? formatWeightLbs(result.previousBest.estimatedMaxKg)
-            : 'None';
-        const sourceSet = `${current.reps} rep${current.reps === 1 ? '' : 's'} at ${formatWeightLbs(current.weightKg)}`;
-        const fallbackNote = current.usedFallback
-            ? ' Epley estimate is not lift-validated.'
-            : '';
-        note.textContent = `Projected from ${sourceSet}.${fallbackNote}`;
-    }
+    const { current, previousBest, matchedPR, mode } = result;
+    const best = matchedPR ? 'Season best matched' : previousBest ? 'New season best' : 'First season record';
+    const reps = set => `${set.reps} ${set.reps === 1 ? 'rep' : 'reps'}`;
+    const display = mode === 'repsOnly' ? reps : set => formatWeightLbs(set.estimatedMaxKg);
+    kicker.textContent = `${best} · ${display(current)}`;
+    const metric = mode === 'repsOnly' ? 'Max reps' : 'Estimated 1RM';
+    status.textContent = previousBest ? `${metric} · Previous best ${display(previousBest)}` : metric;
+    note.textContent = mode === 'repsOnly' ? 'Most reps in one working set.'
+        : `From ${reps(current)} at ${formatWeightLbs(current.weightKg)}.` +
+            (current.usedFallback ? ' Epley estimate, unvalidated for this lift.' : '');
 
     clearPrToastTimer();
     prToastSwipe = null;
@@ -1438,7 +1418,7 @@ function applyExerciseDoneVisualState(exerciseKey) {
     });
     const doneButton = exerciseEl.querySelector('[data-action="toggle-exercise-done"]');
     if (doneButton) {
-        doneButton.textContent = isDone ? 'Reopen exercise' : 'Finish exercise early';
+        doneButton.textContent = isDone ? 'Edit sets' : 'Mark done';
     }
 }
 
@@ -1668,8 +1648,8 @@ async function completeWorkout() {
 async function saveWorkoutData(exercises) {
     if (isSaving) return null;
     isSaving = true;
-    const card = document.getElementById('workoutCard');
-    card.inert = true;
+    const controls = ['appHeader', 'quickTools', 'workoutCard'].map(id => document.getElementById(id));
+    for (const element of controls) element.inert = true;
     const btn = document.getElementById('completeWorkoutBtn');
     if (btn) btn.disabled = true;
     try {
@@ -1703,7 +1683,7 @@ async function saveWorkoutData(exercises) {
         }
         return success ? log : null;
     } finally {
-        card.inert = false;
+        for (const element of controls) element.inert = false;
         isSaving = false;
         // Re-enable so another workout can be logged this session; the guard only
         // needs the button disabled during the in-flight save.
@@ -1775,17 +1755,7 @@ function renderEditExercises() {
     container.innerHTML = editingLogData.exercises.map((ex, exIdx) => {
         const exercise = getExerciseForUI(ex.id) || { id: ex.id, name: ex.name, muscles: [] };
 
-        const setsHtml = ex.sets.map((set, setIdx) => {
-            return generateSetHTML({
-                setIdx: setIdx,
-                reps: set.reps,
-                weight: set.weight,
-                isWarmup: set.isWarmup,
-                isEdit: true,
-                exIdx: exIdx
-            });
-        }).join('');
-
+        const setsHtml = generateSetsHTML(ex.sets, { isEdit: true, exIdx });
         return generateExerciseHTML(exercise, null, setsHtml, { isEdit: true, exIdx: exIdx });
     }).join('');
     renderEditExercisePicker();
@@ -1864,14 +1834,6 @@ function updateEditExerciseData(exIdx, setIdx, type, value) {
         if (weight > 0) weight = lbsToKg(weight);
         set.weight = weight;
     }
-}
-
-function toggleEditWarmup(exIdx, setIdx, btn) {
-    if (!editingLogData) return;
-    btn.classList.toggle('active');
-    const on = btn.classList.contains('active');
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    editingLogData.exercises[exIdx].sets[setIdx].isWarmup = on;
 }
 
 function removeExerciseFromEdit(exIdx) {
@@ -2521,7 +2483,7 @@ function switchWorkout() {
             : `${dayNames[idx]} - ${isRest ? 'Rest' : `Day ${getWorkoutDayNumber(idx)}`}`;
         const isCurrent = draft ? resumedDraft?.key === draft.key : !resumedDraft && idx === currentWorkoutDay;
         return `
-        <button class="day-selector-item ${isCurrent ? 'active' : ''}" onclick="selectWorkoutDay(${idx})">
+        <button class="day-selector-item ${isCurrent ? 'active' : ''}" aria-current="${isCurrent}" onclick="selectWorkoutDay(${idx})">
             <div class="exercise-name text-lg">${escapeHtml(workout.name)}</div>
             ${label ? `<div class="text-muted-xs">${escapeHtml(label)}</div>` : ''}
         </button>`;
@@ -2579,7 +2541,7 @@ function setupTabs() {
                     setTodaysWorkout();
                     updateStats();
                 }
-                document.getElementById('workoutCard').scrollIntoView();
+                window.scrollTo(0, 0);
                 return;
             }
             if (window.location.hash !== `#${name}`) window.history.pushState(null, '', `#${name}`);
@@ -2671,24 +2633,10 @@ function selectManualExercise(id) {
 }
 
 function renderManualSets() {
-    const container = document.getElementById('manualSetsContainer');
-    container.innerHTML = '';
-
-    for (let i = 0; i < manualSetCount; i++) {
-        const savedData = manualLogData[selectedManualExerciseId]?.[i] || {};
-        const setHtml = generateSetHTML({
-            key: selectedManualExerciseId,
-            setIdx: i,
-            reps: savedData.reps,
-            weight: savedData.weight,
-            isWarmup: savedData.isWarmup || false,
-            isManual: true
-        });
-
-        const wrapper = document.createElement('div');
-        wrapper.innerHTML = setHtml;
-        container.appendChild(wrapper.firstElementChild);
-    }
+    const rows = Array.from({ length: manualSetCount }, (_, i) => manualLogData[selectedManualExerciseId]?.[i] || {});
+    document.getElementById('manualSetsContainer').innerHTML = generateSetsHTML(rows, {
+        key: selectedManualExerciseId, isManual: true
+    });
 }
 
 function addManualSet() {

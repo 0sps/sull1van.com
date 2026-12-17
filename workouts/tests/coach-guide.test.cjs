@@ -160,8 +160,19 @@ test('the logger puts the target in the summary and keeps history and settings i
     const { coach, guide } = fixture([log(24, [9, 8]), log(28, [10, 9])]);
     const html = coach.renderLiftGuide(guide(), { compact: true });
     const [summary, expanded] = html.split('</summary>');
-    assert.match(summary, /<details>\s*<summary>.*Target.*95 lb · 11, 10 reps/);
+    assert.match(summary, /<details>\s*<summary>.*Target.*11, 10 reps at 95 lb/);
     assert.doesNotMatch(summary, /Last|stepLbs/);
     assert.match(expanded, /Last.*95 lb × 10, 9/);
     assert.match(expanded, /name="stepLbs"/);
+});
+
+test('Today describes the working sets in entry order and keeps trends in the disclosure', () => {
+    const { coach, guide } = fixture([log(28, [9, 9])]);
+    const [summary, expanded] = coach.renderLiftGuide({ ...guide(), trend: 'Review load' }, { compact: true }).split('</summary>');
+    assert.match(summary, /2 sets of 10 at 95 lb/);
+    assert.doesNotMatch(summary, /Review load/);
+    assert.match(expanded, /Review load/);
+    const body = coach.renderLiftGuide(guide('pullup'), { compact: true }).split('</summary>')[0];
+    assert.match(body, /2 sets of 8/);
+    assert.doesNotMatch(body, /lb|Choose a load/);
 });

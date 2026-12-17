@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'seans-log-';
-const CACHE_NAME = 'seans-log-v42-source';
+const CACHE_NAME = 'seans-log-v45-source';
 // Keep the service worker focused on the app shell and static configuration.
 const NETWORK_FIRST_ASSETS = [
     './index.html',

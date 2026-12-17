@@ -568,8 +568,17 @@
             const { step, first, ceiling, reduction, gap } = guide.settings;
             const weight = (name, label, value) => `<label>${label}<input name="${name}" type="number" min="0.1" step="0.1" max="9999" inputmode="decimal" value="${value || ''}" placeholder="Auto"></label>`;
             const last = `<div><span>Last</span> ${escapeText(guide.previous)}</div>`;
-            const target = `<span>${guide.returning ? 'Return' : compact ? 'Target' : 'Today'}</span> <strong>${escapeText(guide.today)}</strong>`;
-            const trend = guide.trend ? escapeText(guide.trend.split(' · ')[0]) : '';
+            // Read the workout target in the same order as the reps and weight fields.
+            let instruction = guide.today;
+            if (compact && guide.reps.length) {
+                const { reps, targetLbs, bodyweight } = guide;
+                const prescription = reps.length > 1 && reps.every(n => n === reps[0])
+                    ? `${reps.length} sets of ${reps[0]}` : `${reps.join(', ')} reps`;
+                instruction = bodyweight ? prescription
+                    : targetLbs ? `${prescription} at ${targetLbs} lb` : `${prescription} · Choose a load`;
+            }
+            const target = `<span>${guide.returning ? 'Return' : compact ? 'Target' : 'Today'}</span> <strong>${escapeText(instruction)}</strong>`;
+            const trend = !compact && guide.trend ? escapeText(guide.trend.split(' · ')[0]) : '';
             const title = settings ? 'Goal & settings' : 'Next milestone';
             return `<div class="lift-guide">
                 ${compact ? '' : last + '<div>' + target + '</div>'}

@@ -29,32 +29,66 @@
     </div>
     <div class="bg-pattern"></div>
     <div class="container">
-        <header>
+        <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
+        <header id="appHeader" class="today">
+            <div class="workout-header">
+                <h1>
+                    <button class="day-switch" onclick="switchWorkout()" aria-haspopup="dialog">
+                        <span id="workoutName"></span>
+                        <span id="workoutDayBadge"></span>
+                        <span class="visually-hidden">, switch workout day</span>
+                    </button>
+                </h1>
+                <p class="workout-meta" id="workoutMeta"></p>
+                <button id="allExercises" hidden>All exercises</button>
+            </div>
             <div class="logo">
                 <a href="app.html">
-                    <h1>SEAN'S LOG</h1>
+                    <h1>Sean’s Log</h1>
                 </a>
             </div>
             <div class="header-right">
+                <button id="pauseClock" aria-describedby="elapsed" hidden>
+                    <time id="elapsed"></time>
+                    <span>Pause</span>
+                </button>
                 <div class="user-info">
                     <img class="user-avatar" id="userAvatar" src="" alt="User">
                     <span id="userEmail"></span>
                 </div>
-                <div class="sync-status synced" id="syncStatus">
-                    <span id="syncIcon">✓</span>
+                <div class="sync-status synced" id="syncStatus" role="status">
+                    <span id="syncIcon" aria-hidden="true">✓</span>
                     <span id="syncText">Synced</span>
                 </div>
-                <button class="btn btn-secondary" id="toolsToggle" aria-controls="quickTools" aria-expanded="false">Tools</button>
+                <button class="btn btn-secondary" id="toolsToggle" aria-controls="quickTools" aria-expanded="false" aria-label="Tools and settings">
+                    <svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>
+                    </svg>
+                    <span>Tools</span>
+                </button>
             </div>
             <div class="current-date">
                 <div class="day-name" id="currentDayName"></div>
                 <div class="date-full" id="currentDateFull"></div>
             </div>
         </header>
-        <nav id="workoutNav" class="nav-tabs log-nav" aria-label="Workout navigation"></nav>
 
         <div id="offlineStatus" hidden></div>
         <div class="quick-tools" id="quickTools" hidden>
+            <section id="sessionHead" aria-label="Workout options" hidden>
+                <div class="session-settings">
+                    <button id="sessionMode">Focus mode <small>Log one set at a time</small></button>
+                    <label>Rest in Focus mode
+                        <select id="restLength">
+                            <option value="0">Off</option><option value="30">30s</option><option value="60">1 min</option>
+                            <option value="90" selected>1 min 30s</option><option value="120">2 min</option>
+                            <option value="180">3 min</option><option value="300">5 min</option>
+                        </select>
+                    </label>
+                </div>
+                <h2>Exercise order</h2>
+                <div id="liftList"></div>
+            </section>
             <button onclick="openManualLogModal()">+ Manual log</button>
             <button id="seasonSettingsBtn" onclick="openSeasonModal()">Season</button>
             <button id="statsDashboardBtn" onclick="toggleStatsDashboard()" aria-expanded="false" aria-controls="statsDashboardWrapper">Momentum</button>
@@ -95,39 +129,17 @@
             <div class="main-layout">
                 <div class="workout-area">
                     <div class="section-card" id="workoutCard">
-                        <div class="workout-header">
-                            <div>
-                                <button class="day-switch" onclick="switchWorkout()" aria-label="Switch workout day">
-                                    <span id="workoutDayBadge"></span>
-                                </button>
-                                <h2 class="workout-name" id="workoutName"></h2>
-                            </div>
-                            <button id="sessionMode" hidden>Focus mode</button>
+                        <div class="focus-progress" id="focusProgress" hidden>
+                            <span id="liftPosition"></span>
+                            <progress id="sessionProgress" aria-label="Sets logged"></progress>
+                            <span id="progressText" aria-hidden="true"></span>
                         </div>
-                        <p class="workout-meta" id="workoutMeta"></p>
-                        <section id="sessionHead" hidden>
-                            <div class="session-meter">
-                                <button id="orderToggle" aria-controls="orderPanel" aria-expanded="false" aria-label="Exercise order and rest time">
-                                    <span id="progressText"></span>
-                                </button>
-                                <progress id="sessionProgress" aria-labelledby="progressText"></progress>
-                                <time id="elapsed" hidden></time>
-                                <button id="pauseClock" hidden>Pause</button>
-                            </div>
-                            <div id="orderPanel" hidden>
-                                <div id="liftList"></div>
-                                <label>Rest after each set
-                                    <select id="restLength">
-                                        <option value="0">Off</option><option value="30">30s</option><option value="60">1 min</option>
-                                        <option value="90" selected>1 min 30s</option><option value="120">2 min</option>
-                                        <option value="180">3 min</option><option value="300">5 min</option>
-                                    </select>
-                                </label>
-                            </div>
-                        </section>
                         <div id="exerciseList"></div>
                         <details id="extraCredit" class="extra-credit" hidden>
-                            <summary id="extraCreditSummary">Extra exercises</summary>
+                            <summary id="extraCreditSummary">
+                                <svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/></svg>
+                                Extra exercises
+                            </summary>
                             <div class="extra-credit-content">
                                 <div id="extraCreditExercises"></div>
                                 <div id="extraCreditPicks"></div>
@@ -139,21 +151,24 @@
                             </div>
                         </details>
                         <details id="sessionDetails">
-                            <summary>Notes &amp; effort</summary>
-                            <label>Workout notes<textarea id="sessionNotes" rows="3" maxlength="2000" placeholder="How did it go?"></textarea></label>
-                            <label>Effort
-                                <select id="sessionEffort"><option value="">Optional</option><option value="1">1 / 10</option><option value="2">2 / 10</option><option value="3">3 / 10</option><option value="4">4 / 10</option><option value="5">5 / 10</option><option value="6">6 / 10</option><option value="7">7 / 10</option><option value="8">8 / 10</option><option value="9">9 / 10</option><option value="10">10 / 10</option></select>
-                            </label>
+                            <summary>
+                                <svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h4"/></svg>
+                                Notes &amp; effort
+                            </summary>
+                            <div class="session-feedback">
+                                <textarea id="sessionNotes" aria-label="Workout notes" rows="2" maxlength="2000" placeholder="How did it go?"></textarea>
+                                <select id="sessionEffort" aria-label="Effort out of ten"><option value="">Effort</option><option value="1">1 / 10</option><option value="2">2 / 10</option><option value="3">3 / 10</option><option value="4">4 / 10</option><option value="5">5 / 10</option><option value="6">6 / 10</option><option value="7">7 / 10</option><option value="8">8 / 10</option><option value="9">9 / 10</option><option value="10">10 / 10</option></select>
+                            </div>
                         </details>
+                        <button id="repeatSet" class="btn" hidden>Repeat set</button>
                         <div id="sessionBar" hidden>
                             <div id="restPanel" hidden>
                                 <span>Rest <time id="remaining"></time></span>
                                 <button data-rest="-15">−15s</button><button data-rest="skip">Skip</button><button data-rest="15">+15s</button>
                             </div>
                             <div class="bar-row">
-                                <button id="repeatSet">Repeat last</button>
                                 <button id="nextLift" hidden>Next exercise</button>
-                                <button id="undoSet" aria-label="Undo last completed set">Undo</button>
+                                <button id="undoSet" aria-label="Undo last completed set">Undo last set</button>
                             </div>
                             <div id="upNext"></div>
                         </div>
@@ -222,7 +237,7 @@
     </div>
     <div class="modal-overlay" id="switchModal">
         <div class="modal">
-            <h3 class="modal-title">Select Workout Day</h3>
+            <h3 class="modal-title">Choose a workout</h3>
             <div id="daySelector"></div>
             <div class="modal-actions"><button class="btn btn-secondary" onclick="closeSwitchModal()">Cancel</button>
             </div>
@@ -341,17 +356,11 @@
     </div>
     <div class="modal-overlay" id="zeroRepsModal">
         <div class="modal modal-md">
-            <h3 class="modal-title">EMPTY SETS FOUND</h3>
-            <p class="text-muted-sm m-b-20" style="line-height: 1.5;">
-                Some sets were detected as empty. If you continue, these sets will <strong>not be saved</strong> to your
-                workout history.
-            </p>
-            <p class="text-muted-sm m-b-20">
-                Save anyway?
-            </p>
+            <h3 class="modal-title">Finish with empty sets?</h3>
+            <p>Only sets with reps will be saved.</p>
             <div class="modal-actions">
-                <button class="btn btn-primary btn-flex-1" onclick="confirmCompleteWorkout()">SAVE ANYWAY</button>
-                <button class="btn btn-secondary btn-flex-1" onclick="closeZeroRepsModal()">GO BACK</button>
+                <button class="btn btn-secondary btn-flex-1" onclick="closeZeroRepsModal()">Go back</button>
+                <button class="btn btn-primary btn-flex-1" onclick="confirmCompleteWorkout()">Save workout</button>
             </div>
         </div>
     </div>
@@ -428,19 +437,14 @@
         <div class="toast-progress"></div>
     </div>
     <div id="prToast" class="pr-toast" role="status" aria-live="polite">
-        <div class="pr-toast-kicker" id="prToastKicker">PR!</div>
-        <div class="pr-toast-status" id="prToastStatus"></div>
-        <div class="pr-toast-metrics">
-            <div class="pr-toast-metric">
-                <div class="pr-toast-metric-label" id="prToastCurrentLabel">Current</div>
-                <div class="pr-toast-metric-value" id="prToastCurrentValue">--</div>
-            </div>
-            <div class="pr-toast-metric">
-                <div class="pr-toast-metric-label">Previous Best</div>
-                <div class="pr-toast-metric-value" id="prToastPreviousValue">--</div>
-            </div>
+        <svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 3h10v6a5 5 0 0 1-10 0zM7 5H3v1q0 5 5 5m9-6h4v1q0 5-5 5m-4 3v6m-4 1h8"/>
+        </svg>
+        <div>
+            <strong id="prToastKicker"></strong>
+            <div id="prToastStatus"></div>
+            <div id="prToastNote"></div>
         </div>
-        <div class="pr-toast-note" id="prToastNote"></div>
     </div>
     <script type="module">
         import { startWorkoutPage } from './js/workout-firebase.js';

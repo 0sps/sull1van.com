@@ -295,25 +295,24 @@ body { min-height: 100vh; }
 .pr-toast {
     --pr-toast-drag-y: 0px;
     position: fixed;
-    top: 18px;
+    top: max(38px, env(safe-area-inset-top));
     left: 50%;
-    transform: translateX(-50%) translateY(-220px);
+    transform: translate(-50%, -150%);
     z-index: 10001;
     width: min(380px, calc(100vw - 28px));
-    padding: 16px 18px 15px;
-    border: 2px solid transparent;
-    background:
-        linear-gradient(rgba(17, 17, 19, 0.62), rgba(17, 17, 19, 0.48)) padding-box,
-        linear-gradient(110deg, rgba(255, 213, 229, 0.82), rgba(217, 209, 255, 0.82), rgba(189, 239, 255, 0.82), rgba(200, 255, 217, 0.82), rgba(255, 242, 184, 0.82)) border-box;
-    -webkit-backdrop-filter: blur(16px) saturate(145%);
-    backdrop-filter: blur(16px) saturate(145%);
-    color: #fff;
-    text-align: center;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 15px 18px;
+    border-radius: 24px;
+    background: linear-gradient(#1b1c22af, #1b1c22af), var(--glass);
+    box-shadow: var(--rim), 0 12px 40px #0006;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    color: var(--text-secondary);
+    font-size: .86rem;
     opacity: 0;
     visibility: hidden;
-    box-shadow:
-        0 10px 28px rgba(0, 0, 0, 0.24),
-        inset 0 1px 0 rgba(255, 255, 255, 0.12);
     transition: transform 0.28s ease, opacity 0.28s ease, visibility 0.28s;
     touch-action: pan-x;
     user-select: none;
@@ -330,60 +329,8 @@ body { min-height: 100vh; }
     transition: none;
 }
 
-.pr-toast-kicker {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.8rem;
-    letter-spacing: 5px;
-    line-height: 1;
-}
-
-.pr-toast-status {
-    margin-top: 6px;
-    color: #dff9ed;
-    font-family: 'Space Mono', monospace;
-    font-size: 0.62rem;
-    font-weight: 700;
-    letter-spacing: 1.5px;
-    text-transform: uppercase;
-}
-
-.pr-toast-metrics {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    margin-top: 12px;
-}
-
-.pr-toast-metric {
-    min-width: 0;
-    padding: 9px 10px;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    background: rgba(0, 0, 0, 0.15);
-}
-
-.pr-toast-metric-label {
-    color: rgba(255, 255, 255, 0.54);
-    font-family: 'Space Mono', monospace;
-    font-size: 0.54rem;
-    letter-spacing: 1px;
-    text-transform: uppercase;
-}
-
-.pr-toast-metric-value {
-    margin-top: 4px;
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.45rem;
-    letter-spacing: 1px;
-    line-height: 1;
-}
-
-.pr-toast-note {
-    margin-top: 9px;
-    color: rgba(255, 255, 255, 0.62);
-    font-family: 'Space Mono', monospace;
-    font-size: 0.55rem;
-    line-height: 1.45;
-}
+.pr-toast .symbol { width: 28px; height: 28px; color: var(--warning); stroke-width: 1.6; }
+#prToastKicker { color: var(--text-primary); font-size: 1rem; }
 
 @media (prefers-reduced-motion: reduce) {
     .exercise-item.exercise-pr.pr-celebrating { animation: none; }
@@ -561,16 +508,13 @@ body { min-height: 100vh; }
 }
 
 .day-selector-item {
-    padding: 12px;
     margin-bottom: 8px;
     background: var(--bg-tertiary);
-    border: 1px solid var(--border);
     cursor: pointer;
 }
 
 .day-selector-item.active {
     background: rgba(255, 61, 0, 0.1);
-    border-color: var(--accent-primary);
 }
 
 .row-relative {
@@ -894,9 +838,7 @@ body { min-height: 100vh; }
 .stats-dashboard-wrapper:not(.expanded) { display: none; }
 .stats-dashboard-wrapper.expanded { margin-bottom: 18px; }
 
-.extra-credit {
-    margin-top: 24px;
-}
+.extra-credit { margin-top: 16px; }
 
 .extra-credit-content {
     padding-top: 16px;
@@ -909,6 +851,7 @@ body { min-height: 100vh; }
     gap: 12px;
     margin-bottom: 8px;
     padding: 10px 12px;
+    border-radius: 16px;
     border: 1px solid var(--border);
     background: var(--bg-tertiary);
 }
@@ -917,28 +860,9 @@ body { min-height: 100vh; }
 .extra-credit-pick small { display: block; }
 .extra-credit-pick button { flex-shrink: 0; }
 .extra-credit-library { margin-top: 12px; }
-.extra-credit-library summary {
-    cursor: pointer;
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.1rem;
-    letter-spacing: 1px;
-}
+#extraCreditSearch { margin: 8px 0; }
 
-#extraCreditSearch {
-    margin: 8px 0;
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1rem;
-    letter-spacing: 1px;
-}
-
-.complete-workout-section {
-    margin-top: 24px;
-    padding-top: 24px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-}
+.complete-workout-section { margin-top: 16px; }
 
 ::-webkit-scrollbar {
     width: 8px;
@@ -958,25 +882,13 @@ body { min-height: 100vh; }
 
 .rest-day-message {
     text-align: center;
-    padding: 60px 20px;
+    background: var(--bg-secondary);
+    border-radius: 24px;
+    padding: 44px 20px;
 }
-
-.rest-day-icon {
-    font-size: 4rem;
-    margin-bottom: 20px;
-}
-
-.rest-day-title {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 2.5rem;
-    letter-spacing: 2px;
-    margin-bottom: 12px;
-}
-
-.rest-day-subtitle {
-    color: var(--text-muted);
-    font-size: 0.9rem;
-}
+.rest-day-message .symbol { width: 36px; height: 36px; stroke-width: 1.5; color: var(--coach); }
+.rest-day-message h3 { margin: 8px 0; font-size: 1.4rem; }
+.rest-day-message p { color: var(--text-secondary); }
 
 .modal-overlay {
     display: none;
@@ -1002,10 +914,9 @@ body { min-height: 100vh; }
 }
 
 .modal-title {
-    font-family: 'Bebas Neue', sans-serif;
-    font-size: 1.8rem;
-    letter-spacing: 2px;
-    margin-bottom: 20px;
+    font: 700 1.4rem/1.2 var(--ui);
+    letter-spacing: -.025em;
+    margin-bottom: 18px;
 }
 
 .modal-actions {
